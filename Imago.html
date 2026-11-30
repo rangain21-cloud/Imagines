@@ -2027,6 +2027,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 
   <details class="pave" id="pvSauvegarde"><summary>Sauvegarde des travaux</summary>
     <button class="btn copper" id="btnExportCsv">Sauver les MàJ du catalogue</button>
+    <button class="btn" id="btnSaveMetaLastMonth" title="En un seul geste, pour les seules photos dont la Date cliché tombe dans le dernier mois (du même jour du mois précédent à aujourd'hui) : 1) « Reporter Caméra/Lieu/Map dans l'EXIF », puis 2) « Sauver les métadonnées de toutes les photos » (dossier de votre choix, ou .zip). Le dossier de destination est demandé d'abord.">🗓️ Sauver les métadonnées des photos du dernier mois</button>
     <button class="btn" id="btnWriteExifBatch" title="Utile après une modification faite directement dans le fichier .csv (Excel…) : la modale « Modifier » n'écrit les métadonnées que photo par photo. Une photo dont l'EXIF porte déjà les valeurs du catalogue n'est pas réécrite.">🖊️ Reporter Caméra/Lieu/Map dans l'EXIF</button>
     <button class="btn" id="btnExportAllPhotos" title="Écrit dans un dossier de votre choix (ou dans un .zip si l'écriture directe est impossible) les seules photos dont au moins une métadonnée a évolué par rapport au fichier existant ; les autres ne sont pas réécrites.">📤 Sauver les métadonnées de toutes les photos</button>
     <button class="btn" id="btnRestoreOriginals" title="Redonne leur qualité d'origine aux photos/vidéos du catalogue : chaque fichier est cherché dans un répertoire d'origine puis déposé dans le répertoire cible avec les EXIF du catalogue (suffixe _O si la photo a été retouchée ou rognée).">🖼️ Récupérer les originaux…</button>
@@ -20641,17 +20642,15 @@ document.getElementById("btnExportCsv").addEventListener("click", ()=>{
 // Libellés lus dans le HTML : pour les renommer, il suffit de modifier le texte des boutons (le script les restitue après usage).
 const LABEL_WRITE_EXIF_BATCH = document.getElementById("btnWriteExifBatch").textContent;
 const LABEL_EXPORT_ALL_PHOTOS = document.getElementById("btnExportAllPhotos").textContent;
-document.getElementById("btnWriteExifBatch").addEventListener("click", async ()=>{
-  const targets = State.photos.filter(p=> !p.isVideo && (p.optique || p.lieu || p.map || p.dateAchat || p.auteur || p.personnage || p.titre || p.favori || p.art || p.concert));
-  if(!targets.length){
-    toast("Aucune photo avec Caméra, Lieu, Map, Date cliché, Auteur, Personnage, Titre ou Notation renseigné(e) — rien à écrire.");
-    return;
-  }
-  const btn = document.getElementById("btnWriteExifBatch");
-  btn.disabled = true;
-  btn.classList.remove("done"); // nouvelle tentative : on efface le fond vert précédent tant qu'elle n'a pas abouti
+// Photos concernées par « Reporter Caméra/Lieu/Map dans l'EXIF » : au moins une métadonnée du catalogue renseignée.
+function exifBatchEligible(p){
+  return !p.isVideo && !!(p.optique || p.lieu || p.map || p.dateAchat || p.auteur || p.personnage || p.titre || p.favori || p.art || p.concert);
+}
+/* Cœur de « Reporter Caméra/Lieu/Map dans l'EXIF », réutilisé par « Sauver les métadonnées des photos du dernier mois ».
+   progressText(fait, total) fournit le libellé affiché sur le bouton pendant le traitement. */
+async function writeExifBatchForTargets(targets, btn, progressText){
   let done = 0, changed = 0, failed = 0, unchanged = 0;
-  btn.textContent = `🖊️ Écriture EXIF… (0/${targets.length})`;
+  btn.textContent = progressText(0, targets.length);
   for(const p of targets){
     try{
       const original = await getFullDataUrl(p);
@@ -20684,9 +20683,21 @@ document.getElementById("btnWriteExifBatch").addEventListener("click", async ()=
       console.warn(`[Imago] Écriture EXIF en lot impossible pour "${p.fileName}" :`, e);
     }
     done++;
-    btn.textContent = `🖊️ Écriture EXIF… (${done}/${targets.length})`;
+    btn.textContent = progressText(done, targets.length);
     await delay(30); // même répit qu'à l'import, pour laisser le moteur JS respirer entre deux photos
   }
+  return {changed, unchanged, failed};
+}
+document.getElementById("btnWriteExifBatch").addEventListener("click", async ()=>{
+  const targets = State.photos.filter(exifBatchEligible);
+  if(!targets.length){
+    toast("Aucune photo avec Caméra, Lieu, Map, Date cliché, Auteur, Personnage, Titre ou Notation renseigné(e) — rien à écrire.");
+    return;
+  }
+  const btn = document.getElementById("btnWriteExifBatch");
+  btn.disabled = true;
+  btn.classList.remove("done"); // nouvelle tentative : on efface le fond vert précédent tant qu'elle n'a pas abouti
+  const {changed, unchanged, failed} = await writeExifBatchForTargets(targets, btn, (d, n)=> `🖊️ Écriture EXIF… (${d}/${n})`);
   btn.disabled = false;
   btn.textContent = LABEL_WRITE_EXIF_BATCH;
   btn.classList.toggle("done", (changed + unchanged) > 0 && failed === 0); // fond vert : l'EXIF de toutes les photos est à jour
@@ -20859,12 +20870,12 @@ async function readDestExifSnapshot(dir, name){
     return {exists: true, snap: exifSnapshotOfBinary(await blobHeadToBinaryString(f, 262144))}; // l'EXIF tient dans les premiers Ko
   }catch(e){ return {exists: true, snap: null}; }
 }
-async function exportAllPhotosAsZip(targets, btn){
+async function exportAllPhotosAsZip(targets, btn, quiet){
   try{
     await ensureJSZipLoaded();
   }catch(e){
     toast(`⚠️ ${e.message}`);
-    return;
+    return {written: 0, unchanged: 0, failed: 0, noOriginal: 0, aborted: true};
   }
   const zip = new JSZip();
   let failed = 0, written = 0, unchanged = 0, noOriginal = 0;
@@ -20911,8 +20922,8 @@ async function exportAllPhotosAsZip(targets, btn){
   finalizeExportBake();
   if(written === 0){
     const tail = (failed ? ` ⚠️ ${failed} échec(s) — voir la console.` : "") + (noOriginal ? ` ⚠️ ${noOriginal} photo(s) NON écrites : fichier d'origine introuvable (la copie interne, de qualité réduite, n'est volontairement pas utilisée) — réimportez leur dossier d'origine.` : "");
-    toast((unchanged ? `ℹ️ Aucune métadonnée n'a évolué : aucun fichier sauvegardé (${unchanged} inchangé(s)).` : "⚠️ Aucun fichier à sauvegarder.") + tail, 12000);
-    return;
+    if(!quiet) toast((unchanged ? `ℹ️ Aucune métadonnée n'a évolué : aucun fichier sauvegardé (${unchanged} inchangé(s)).` : "⚠️ Aucun fichier à sauvegarder.") + tail, 12000);
+    return {written, unchanged, failed, noOriginal};
   }
   btn.textContent = "📦 Compression…";
   const blob = await zip.generateAsync({type:"blob"});
@@ -20921,7 +20932,63 @@ async function exportAllPhotosAsZip(targets, btn){
   a.download = "Imago-export.zip";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=> URL.revokeObjectURL(a.href), 30000);
-  toast(`✅ ${written} photo(s) exportée(s) dans « Imago-export.zip » sans aucune perte de qualité` + (unchanged ? `, ${unchanged} inchangée(s) non sauvegardée(s)` : "") + "." + (failed ? ` ⚠️ ${failed} échec(s) — voir la console.` : "") + (noOriginal ? ` ⚠️ ${noOriginal} photo(s) NON écrites : fichier d'origine introuvable (copie interne de qualité réduite non utilisée) — réimportez leur dossier d'origine.` : ""), 14000);
+  if(!quiet) toast(`✅ ${written} photo(s) exportée(s) dans « Imago-export.zip » sans aucune perte de qualité` + (unchanged ? `, ${unchanged} inchangée(s) non sauvegardée(s)` : "") + "." + (failed ? ` ⚠️ ${failed} échec(s) — voir la console.` : "") + (noOriginal ? ` ⚠️ ${noOriginal} photo(s) NON écrites : fichier d'origine introuvable (copie interne de qualité réduite non utilisée) — réimportez leur dossier d'origine.` : ""), 14000);
+  return {written, unchanged, failed, noOriginal};
+}
+/* Cœur de « Sauver les métadonnées de toutes les photos » vers un dossier DÉJÀ choisi : écrit uniquement les photos dont au moins une
+   métadonnée a évolué. Réutilisé par « Sauver les métadonnées des photos du dernier mois ». progressText(fait, total) = libellé du bouton. */
+async function exportPhotosToDir(targets, dirHandle, btn, progressText){
+  let done = 0, failed = 0, written = 0, unchanged = 0, noOriginal = 0;
+  const dirCache = new Map();
+  for(const p of targets){
+    try{
+      const hadRotation = hasPendingRotation(p.rotation); // pixels modifiés par l'export : à écrire quoi qu'il arrive
+      const targetDir = await getExportTargetDir(dirHandle, exportSubdirParts(p, dirHandle.name), dirCache); // sous-dossiers d'origine reproduits (avant : tout à la racine)
+      const name = p.fileName || `photo_${done+1}.jpg`;
+      if(isLosslessCandidate(p)){
+        // ---- CHEMIN SANS PERTE : on repart des octets d'origine, seules les métadonnées changent ----
+        const dest = await readDestExifSnapshot(targetDir, name);
+        const src = await getLosslessImageSource(Object.assign({}, p, {fileName: name}), targetDir);
+        if(!src){ noOriginal++; }
+        else if(!(await isJpegBlob(src.file))){
+          if(dest.exists) unchanged++; // aucune métadonnée écrivable dans ce format : rien n'a pu évoluer
+          else{ await writeFileToLocalDirectory(targetDir, name, src.file); written++; }
+        }else if(dest.exists && dest.snap && !snapshotNeedsUpdate(await desiredExifSnapshot(exportMetaFields(p)), dest.snap)){
+          unchanged++;
+        }else{
+          await writeFileToLocalDirectory(targetDir, name, await losslessWithMetadata(src.file, exportMetaFields(p)));
+          written++;
+        }
+      }else{
+        // ---- Version MODIFIÉE dans Imago (recadrage, retouche, rotation) ou fiche ancienne : écrite depuis la copie modifiée ----
+        const full = await getPhotoDataUrlForExport(p);
+        if(!full) throw new Error("image introuvable (ni en mémoire, ni dans IndexedDB)");
+        const jpeg = isJpegDataUrl(full);
+        let skip = false;
+        if(!hadRotation){
+          const dest = await readDestExifSnapshot(targetDir, name); // le fichier est-il déjà là, et que contient-il ?
+          if(dest.exists){
+            if(!jpeg) skip = true; // aucune métadonnée écrivable dans ce format : rien n'a pu évoluer
+            else if(dest.snap) skip = !snapshotNeedsUpdate(await desiredExifSnapshot(exportMetaFields(p)), dest.snap);
+          }
+        }
+        if(skip) unchanged++;
+        else{
+          const out = jpeg ? await writeMetadataIntoJpegDataUrl(full, exportMetaFields(p)) : full; // métadonnées du catalogue à jour dans le fichier écrit
+          await writeFileToLocalDirectory(targetDir, name, dataURLtoBlob(out));
+          written++;
+        }
+      }
+    }catch(e){
+      failed++;
+      console.warn(`[Imago] Export impossible pour "${p.fileName}" :`, e);
+    }
+    done++;
+    btn.textContent = progressText(done, targets.length);
+    await delay(20);
+  }
+  finalizeExportBake();
+  return {written, unchanged, failed, noOriginal};
 }
 document.getElementById("btnExportAllPhotos").addEventListener("click", async ()=>{
   const targets = State.photos.filter(p=> !p.isVideo && p.hasFullImage);
@@ -20948,56 +21015,7 @@ document.getElementById("btnExportAllPhotos").addEventListener("click", async ()
       return;
     }
     btn.disabled = true;
-    let done = 0, failed = 0, written = 0, unchanged = 0, noOriginal = 0;
-    const dirCache = new Map();
-    for(const p of targets){
-      try{
-        const hadRotation = hasPendingRotation(p.rotation); // pixels modifiés par l'export : à écrire quoi qu'il arrive
-        const targetDir = await getExportTargetDir(dirHandle, exportSubdirParts(p, dirHandle.name), dirCache); // sous-dossiers d'origine reproduits (avant : tout à la racine)
-        const name = p.fileName || `photo_${done+1}.jpg`;
-        if(isLosslessCandidate(p)){
-          // ---- CHEMIN SANS PERTE : on repart des octets d'origine, seules les métadonnées changent ----
-          const dest = await readDestExifSnapshot(targetDir, name);
-          const src = await getLosslessImageSource(Object.assign({}, p, {fileName: name}), targetDir);
-          if(!src){ noOriginal++; }
-          else if(!(await isJpegBlob(src.file))){
-            if(dest.exists) unchanged++; // aucune métadonnée écrivable dans ce format : rien n'a pu évoluer
-            else{ await writeFileToLocalDirectory(targetDir, name, src.file); written++; }
-          }else if(dest.exists && dest.snap && !snapshotNeedsUpdate(await desiredExifSnapshot(exportMetaFields(p)), dest.snap)){
-            unchanged++;
-          }else{
-            await writeFileToLocalDirectory(targetDir, name, await losslessWithMetadata(src.file, exportMetaFields(p)));
-            written++;
-          }
-        }else{
-          // ---- Version MODIFIÉE dans Imago (recadrage, retouche, rotation) ou fiche ancienne : écrite depuis la copie modifiée ----
-          const full = await getPhotoDataUrlForExport(p);
-          if(!full) throw new Error("image introuvable (ni en mémoire, ni dans IndexedDB)");
-          const jpeg = isJpegDataUrl(full);
-          let skip = false;
-          if(!hadRotation){
-            const dest = await readDestExifSnapshot(targetDir, name); // le fichier est-il déjà là, et que contient-il ?
-            if(dest.exists){
-              if(!jpeg) skip = true; // aucune métadonnée écrivable dans ce format : rien n'a pu évoluer
-              else if(dest.snap) skip = !snapshotNeedsUpdate(await desiredExifSnapshot(exportMetaFields(p)), dest.snap);
-            }
-          }
-          if(skip) unchanged++;
-          else{
-            const out = jpeg ? await writeMetadataIntoJpegDataUrl(full, exportMetaFields(p)) : full; // métadonnées du catalogue à jour dans le fichier écrit
-            await writeFileToLocalDirectory(targetDir, name, dataURLtoBlob(out));
-            written++;
-          }
-        }
-      }catch(e){
-        failed++;
-        console.warn(`[Imago] Export impossible pour "${p.fileName}" :`, e);
-      }
-      done++;
-      btn.textContent = `📤 Export vers « ${dirHandle.name} »… (${done}/${targets.length})`;
-      await delay(20);
-    }
-    finalizeExportBake();
+    const {written, unchanged, failed, noOriginal} = await exportPhotosToDir(targets, dirHandle, btn, (d, n)=> `📤 Export vers « ${dirHandle.name} »… (${d}/${n})`);
     resetLabel();
     btn.classList.toggle("done", (written + unchanged) > 0 && failed === 0); // fond vert : tout est à jour dans le dossier
     const warnTail = (failed ? ` ⚠️ ${failed} échec(s) — voir la console.` : "") + (noOriginal ? ` ⚠️ ${noOriginal} photo(s) NON écrites : leur fichier d'origine est introuvable et la copie interne (de qualité réduite) n'est volontairement pas utilisée — réimportez leur dossier d'origine puis recommencez.` : "");
@@ -21012,6 +21030,79 @@ document.getElementById("btnExportAllPhotos").addEventListener("click", async ()
     resetLabel();
     btn.classList.add("done");
   }
+});
+
+/* -----------------------------------------------------------------
+   « Sauver les métadonnées des photos du dernier mois » : en un seul geste, pour les seules photos dont la Date cliché
+   (rubrique « dateAchat ») tombe dans le dernier mois, les deux traitements cumulés de
+   1) « Reporter Caméra/Lieu/Map dans l'EXIF »            (writeExifBatchForTargets)
+   2) « Sauver les métadonnées de toutes les photos »      (exportPhotosToDir, ou .zip si l'écriture directe est impossible)
+   « Dernier mois » = du MÊME JOUR du mois précédent (ramené au dernier jour du mois s'il n'existe pas) jusqu'à aujourd'hui inclus.
+   Le dossier de destination est demandé AVANT l'écriture EXIF : le sélecteur de dossier exige un geste récent de l'utilisateur,
+   que plusieurs secondes d'écriture EXIF feraient expirer. Les photos sans Date cliché ne sont pas concernées. */
+const LABEL_SAVE_META_LAST_MONTH = document.getElementById("btnSaveMetaLastMonth").textContent;
+function lastMonthRange(now){
+  const pad = n=> String(n).padStart(2, "0");
+  const iso = d=> `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+  const end = now ? new Date(now) : new Date();
+  const start = new Date(end.getFullYear(), end.getMonth() - 1, 1);
+  const lastDay = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+  start.setDate(Math.min(end.getDate(), lastDay));
+  return {from: iso(start), to: iso(end)};
+}
+function isInDateRange(p, range){
+  const d = String(p.dateAchat || "").slice(0, 10); // « AAAA-MM-JJ » ou « AAAA-MM-JJTHH:MM »
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= range.from && d <= range.to;
+}
+document.getElementById("btnSaveMetaLastMonth").addEventListener("click", async ()=>{
+  const btn = document.getElementById("btnSaveMetaLastMonth");
+  const range = lastMonthRange();
+  const fmt = iso=> iso.split("-").reverse().join("/");
+  const periode = `du ${fmt(range.from)} au ${fmt(range.to)}`;
+  const targets = State.photos.filter(p=> exifBatchEligible(p) && isInDateRange(p, range));
+  if(!targets.length){
+    toast(`Aucune photo dont la Date cliché tombe dans le dernier mois (${periode}) — rien à sauvegarder.`);
+    return;
+  }
+  const exportTargets = targets.filter(p=> p.hasFullImage);
+  // Destination choisie en premier (geste utilisateur encore valide). Sans File System Access API : .zip.
+  let dirHandle = null;
+  if(typeof window.showDirectoryPicker === "function"){
+    try{
+      dirHandle = await window.showDirectoryPicker({ id: "imago-export-all", mode: "readwrite" }); // même dossier proposé que « Sauver les métadonnées de toutes les photos »
+    }catch(e){
+      if(e && e.name === "AbortError") return; // annulé : rien n'est modifié
+      toast(`⚠️ Dossier inaccessible (${(e&&e.message)||e}) — export en .zip à la place.`);
+    }
+  }
+  btn.disabled = true;
+  btn.classList.remove("done"); // nouvelle tentative : on efface le fond vert précédent tant qu'elle n'a pas abouti
+  let ex = {changed: 0, unchanged: 0, failed: 0}, sv = null, crashed = null;
+  try{
+    // 1) Reporter Caméra/Lieu/Map dans l'EXIF
+    ex = await writeExifBatchForTargets(targets, btn, (d, n)=> `1/2 🖊️ EXIF… (${d}/${n})`);
+    renderGrid();
+    autoBuildCsv();
+    // 2) Sauver les métadonnées (seulement ce qui a évolué par rapport au fichier de destination)
+    if(exportTargets.length){
+      sv = dirHandle
+        ? await exportPhotosToDir(exportTargets, dirHandle, btn, (d, n)=> `2/2 📤 Export vers « ${dirHandle.name} »… (${d}/${n})`)
+        : await exportAllPhotosAsZip(exportTargets, btn, true);
+    }
+  }catch(e){
+    crashed = e;
+    console.warn("[Imago] Sauvegarde des métadonnées du dernier mois interrompue :", e);
+  }
+  btn.disabled = false;
+  btn.textContent = LABEL_SAVE_META_LAST_MONTH;
+  const failedAll = ex.failed + (sv ? sv.failed : 0) + (crashed ? 1 : 0);
+  btn.classList.toggle("done", !crashed && failedAll === 0 && !(sv && sv.aborted) && (ex.changed + ex.unchanged + (sv ? sv.written + sv.unchanged : 0)) > 0);
+  const dest = dirHandle ? `« ${dirHandle.name} »` : "« Imago-export.zip »";
+  const part1 = `EXIF : ${ex.changed} réécrit(s), ${ex.unchanged} déjà à jour`;
+  const part2 = sv
+    ? `Sauvegarde vers ${dest} : ${sv.written} écrite(s), ${sv.unchanged} inchangée(s)` + (sv.noOriginal ? `, ⚠️ ${sv.noOriginal} NON écrite(s) (fichier d'origine introuvable — réimportez son dossier d'origine)` : "")
+    : `aucune photo exportable (image complète indisponible)`;
+  toast(`${crashed ? "⚠️ Interrompu : " : ((failedAll || (sv && sv.noOriginal)) ? "⚠️ " : "✅ ")}${targets.length} photo(s) du dernier mois (${periode}) — ${part1} ; ${part2}.` + (failedAll ? ` ⚠️ ${failedAll} échec(s) — voir la console.` : ""), 14000);
 });
 
 /* -----------------------------------------------------------------
