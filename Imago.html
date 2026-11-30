@@ -22158,8 +22158,9 @@ async function showDriveMissingFiles(opts){
         const lst = mk("div", "margin:0 0 8px; padding:6px 10px; max-height:140px; overflow-y:auto; border:1px solid var(--line); border-radius:6px; font-family:monospace; font-size:.85em; white-space:pre-wrap; word-break:break-all;");
         lst.textContent = driveOnly.map(x=> "• " + x.name + (x._dup ? "  (même nom qu'un autre fichier du catalogue)" : "") + (x.modifiedTime ? "  · " + x.modifiedTime.slice(0, 10) : "")).join("\n");
         const addable = driveOnly.filter(x=> !x._dup);
+        const rowAct = mk("div", "display:flex; gap:8px; flex-wrap:wrap; margin:0 0 10px;"); // « Ajouter » et « Retirer » côte à côte
         if(addable.length){
-          const bAdd = mk("button", "margin:0 0 10px;", "➕ Ajouter ces " + addable.length + " fichier(s) à la galerie"); bAdd.className = "btn";
+          const bAdd = document.createElement("button"); bAdd.style.cssText = "margin:0;"; bAdd.className = "btn"; bAdd.textContent = "➕ Ajouter ces " + addable.length + " fichier(s) à la galerie"; rowAct.appendChild(bAdd);
           bAdd.onclick = ()=>{
             if(!confirm("Ajouter " + addable.length + " fichier(s) présent(s) sur Drive à la galerie ?\nIls seront ajoutés au catalogue (date lue dans le nom, sinon date de modification Drive). Pensez ensuite à « Sauver sur Drive » pour enregistrer le catalogue.")) return;
             let n = 0; const have = new Set(State.photos.map(p=> catalogLooseKey(p.fileName)));
@@ -22175,6 +22176,42 @@ async function showDriveMissingFiles(opts){
             ov.remove(); showDriveMissingFiles({keepFolder: true});
           };
         }
+        /* Retirer du dossier Drive les fichiers qui y sont mais ne figurent pas au catalogue. Jamais de suppression définitive :
+           les fichiers sont mis à la CORBEILLE de Drive (récupérables : driveTrashFile). Seuls des fichiers image/vidéo, tels que listés
+           ci-dessus, sont concernés. Le catalogue et la galerie de l'appli ne sont pas modifiés. */
+        const removable = driveOnly.slice();
+        const nDupRm = removable.filter(x=> x._dup).length;
+        const bDel = document.createElement("button"); bDel.style.cssText = "margin:0;"; bDel.className = "btn";
+        bDel.textContent = "➖ Retirer ces " + removable.length + " fichier(s) du dossier Drive";
+        bDel.title = "Met à la corbeille de Drive (récupérable) les fichiers listés ci-dessus : présents sur Drive mais absents du catalogue. Une confirmation est demandée.";
+        bDel.disabled = !rows.length; // catalogue vide : tout paraîtrait « hors catalogue », on ne propose rien
+        rowAct.appendChild(bDel);
+        bDel.onclick = async ()=>{
+          const n = removable.length;
+          const pct = idx.listed ? Math.round(n / idx.listed * 100) : 0;
+          const sample = removable.slice(0, 8).map(x=> "• " + x.name).join("\n") + (n > 8 ? "\n… et " + (n - 8) + " autre(s)" : "");
+          if(!confirm("Retirer " + n + " fichier(s) du dossier Drive « " + driveMediaFolderLabel() + " » (sous-dossiers compris) ?\n\n" + sample
+            + "\n\nCes fichiers sont sur Drive mais absents du catalogue" + (cat ? " « " + cat.name + " »" : "") + (nDupRm ? " (dont " + nDupRm + " doublon(s) de nom d'un fichier du catalogue)" : "") + "."
+            + "\nIls seront mis à la CORBEILLE de Drive (récupérables depuis la corbeille, vidée automatiquement après 30 jours). Le catalogue et la galerie ne sont pas modifiés."
+            + (pct >= 50 ? "\n\n⚠️ Cela représente " + pct + " % des fichiers du dossier : vérifiez qu'il s'agit bien du bon catalogue et du bon dossier avant de continuer." : ""))) return;
+          rowAct.querySelectorAll("button").forEach(b=> b.disabled = true); // ni ajout ni second clic pendant le traitement
+          let okN = 0, consecutiveFail = 0; const failed = [];
+          for(let i = 0; i < n; i++){
+            const x = removable[i];
+            bDel.textContent = "⏳ Mise à la corbeille… (" + i + "/" + n + ")";
+            try{ await driveTrashFile(x.id); okN++; consecutiveFail = 0; }
+            catch(e){
+              failed.push(x.name + " : " + ((e && e.message) || e));
+              if(++consecutiveFail >= 5){ failed.push("⏹ 5 échecs consécutifs : arrêt (droits sur le dossier, quota Drive ou session expirée ?)."); break; }
+            }
+            await delay(40);
+          }
+          if(failed.length) console.warn("[Imago] Retrait de fichiers du dossier Drive — échecs :\n" + failed.join("\n"));
+          // les listes en mémoire ne sont plus à jour : on repart d'un listing frais
+          driveMediaIndexPromise = null; driveMediaIndexFolder = ""; driveDeepIndexPromise = null; driveDeepIndexFolder = ""; driveMissInfo.clear();
+          toast("➖ " + okN + " fichier(s) mis à la corbeille de Drive" + (failed.length ? ", ⚠️ " + failed.length + " échec(s) (détail dans la console, F12)" : "") + ". Récupérables depuis la corbeille de Drive.", 12000);
+          ov.remove(); showDriveMissingFiles({keepFolder: true});
+        };
       }
       if(!pool.length){ mk("p", "font-weight:600;", "✅ Rien à téléverser : tout le catalogue est présent sur Drive.");
         const bO = mk("button", "margin-top:8px;", "📂 Comparer avec un autre dossier Drive…"); bO.className = "btn";
