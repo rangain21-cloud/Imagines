@@ -21924,6 +21924,20 @@ function csvCatalogRows(text){
   }
   return rows;
 }
+/* Recherche des catalogues sur Drive : on ne propose que le fichier « visible » de chaque catalogue, pas ses versions antérieures.
+   Plusieurs fichiers de MÊME NOM dans un MÊME dossier (copies laissées par des sauvegardes successives) = versions d'un seul catalogue :
+   seul le plus récent (modifiedTime) est gardé. Deux catalogues de même nom rangés dans des dossiers différents restent distincts.
+   Retourne {list: fichiers conservés (ordre de découverte), hidden: nombre de versions antérieures écartées}. */
+function driveKeepLatestCatalogs(found){
+  const keyOf = x=> (x.parentId || "") + "|" + String(x.name || "").trim().toLowerCase();
+  const best = new Map();
+  for(const x of found){
+    const k = keyOf(x), cur = best.get(k);
+    if(!cur || String(x.modifiedTime || "") > String(cur.modifiedTime || "")) best.set(k, x);
+  }
+  const list = found.filter(x=> best.get(keyOf(x)) === x);
+  return {list, hidden: found.length - list.length};
+}
 /* Catalogue choisi seulement pour la fenêtre « Fichiers manquants » : lu en LECTURE SEULE, jamais fusionné dans l'appli ni modifié sur Drive. */
 let missingCatalogOverride = null;
 let missingIncludeElsewhere = true; // inclure dans la liste les fichiers absents du DOSSIER mais trouvés ailleurs sur Drive
@@ -21932,7 +21946,7 @@ async function chooseCatalogInWindow(win){
   body.textContent = "Recherche des catalogues (.csv) dans IMAGINES et ses sous-dossiers…";
   try{
     const rootId = await ensureImaginesFolder(), FOLDER = "application/vnd.google-apps.folder", api = "https://www.googleapis.com/drive/v3/files?";
-    const found = [], queue = [{id: rootId, path: "IMAGINES"}]; let scanned = 0;
+    let found = []; const queue = [{id: rootId, path: "IMAGINES"}]; let scanned = 0;
     while(queue.length && scanned < 300){
       const cur = queue.shift(); scanned++;
       body.textContent = "Recherche des catalogues… (" + cur.path + ")";
@@ -21947,11 +21961,13 @@ async function chooseCatalogInWindow(win){
         tok = j.nextPageToken || "";
       }while(tok);
     }
+    const latestOnly = driveKeepLatestCatalogs(found); // uniquement la version visible de chaque catalogue (pas les versions antérieures)
+    found = latestOnly.list;
     found.sort((a, b)=> String(b.modifiedTime || "").localeCompare(String(a.modifiedTime || "")));
     return await new Promise(resolve=>{
       body.innerHTML = "";
       const intro = document.createElement("p"); intro.style.cssText = "margin:0 0 10px; font-size:.9em;";
-      intro.textContent = found.length ? "Choisissez le catalogue à comparer (" + found.length + " trouvé" + (found.length > 1 ? "s" : "") + "). Lecture seule : il n'est ni chargé dans l'appli, ni modifié sur Drive." : "Aucun fichier .csv trouvé dans IMAGINES ni dans ses sous-dossiers.";
+      intro.textContent = found.length ? "Choisissez le catalogue à comparer (" + found.length + " trouvé" + (found.length > 1 ? "s" : "") + "). Lecture seule : il n'est ni chargé dans l'appli, ni modifié sur Drive." + (latestOnly.hidden ? " (" + latestOnly.hidden + " version(s) antérieure(s) masquée(s).)" : "") : "Aucun fichier .csv trouvé dans IMAGINES ni dans ses sous-dossiers.";
       body.appendChild(intro);
       found.forEach(x=>{
         const b = document.createElement("button"); b.className = "btn"; b.style.cssText = "width:100%; margin-bottom:6px; text-align:left; white-space:pre-line;";
@@ -22229,7 +22245,8 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
   try{
     const rootId = await ensureImaginesFolder();
     const FOLDER = "application/vnd.google-apps.folder";
-    const found = [], queue = [{id: rootId, path: "IMAGINES"}];
+    let found = [];
+    const queue = [{id: rootId, path: "IMAGINES"}];
     const MAX_FOLDERS = 300; let scanned = 0;
     while(queue.length && scanned < MAX_FOLDERS){
       const cur = queue.shift(); scanned++;
@@ -22246,12 +22263,15 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
         tok = j.nextPageToken || "";
       }while(tok);
     }
+    const latestOnly = driveKeepLatestCatalogs(found); // uniquement la version visible de chaque catalogue (pas les versions antérieures)
+    found = latestOnly.list;
     if(!found.length){ close(); toast("Aucun fichier .csv trouvé dans IMAGINES ni dans ses sous-dossiers. Rien n'a été modifié."); return; }
     // le catalogue du dossier ouvert (s'il y en a un) en tête, puis du plus récent au plus ancien
     found.sort((a,b)=> ((b.name===State.catalogFileName)-(a.name===State.catalogFileName)) || String(b.modifiedTime||"").localeCompare(String(a.modifiedTime||"")));
     body.innerHTML = "";
     const intro = document.createElement("p"); intro.style.cssText = "margin:0 0 10px; font-size:.9em;";
     intro.textContent = "Choisissez le catalogue de référence à charger (" + found.length + " trouvé" + (found.length>1?"s":"") + "). Il n'est ni modifié ni supprimé sur Drive par ce chargement."
+      + (latestOnly.hidden ? " (" + latestOnly.hidden + " version" + (latestOnly.hidden>1?"s":"") + " antérieure" + (latestOnly.hidden>1?"s":"") + " masquée" + (latestOnly.hidden>1?"s":"") + ".)" : "")
       + (queue.length ? " ⚠️ Recherche limitée aux " + MAX_FOLDERS + " premiers dossiers." : "");
     body.appendChild(intro);
     found.forEach(x=>{
