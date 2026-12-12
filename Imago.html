@@ -207,6 +207,17 @@ html.bar-icons .brand, html.bar-icons .selection-hint{display:none;}
   cursor:grab;
 }
 .viewer-stage.dragging{cursor:grabbing;}
+/* Mode lecture : partition seule, plein écran */
+body.reading-mode .topbar, body.reading-mode .grid-toolbar, body.reading-mode .viewer-strip,
+body.reading-mode .sidebar, body.reading-mode .sidebar-overlay, body.reading-mode .nav-btn,
+body.reading-mode .viewer-fav-mark{ display:none !important; }
+body.reading-mode #viewerWrap{
+  position:fixed !important; inset:0 !important; z-index:600; margin:0 !important;
+  min-height:0 !important; border:none !important; border-radius:0 !important; background:#000 !important;
+}
+body.reading-mode .viewer-stage img{ box-shadow:none; border-radius:0; }
+body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; }
+
 .viewer-stage img{
   display:block;
   max-width:none;
@@ -1321,6 +1332,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <span class="result-count" id="resultCount"></span>
       <button class="btn" id="btnSortOrder" title="Basculer entre tri chronologique et anti-chronologique">⇅ Tri anti-chronologique</button>
       <button class="btn" id="btnStripToggle" title="Afficher / masquer la bande de miniatures (marquage rapide Favori / Art / Concert / Culture / Partition sans charger l'image)">🎞 Miniatures</button>
+      <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
@@ -13205,7 +13217,8 @@ function applyViewerZoom(){
   // instantanément l'affichage avec les vraies dimensions.
   const iw = viewerImg.naturalWidth || p.width || cw;
   const ih = viewerImg.naturalHeight || p.height || ch;
-  const baseFit = Math.min((cw*0.97)/iw, (ch*0.97)/ih) || 1;
+  const fitK = document.body.classList.contains("reading-mode") ? 1 : 0.97;
+  const baseFit = Math.min((cw*fitK)/iw, (ch*fitK)/ih) || 1;
   const displayW = iw * baseFit * State.view.scale;
   viewerImg.style.width = Math.round(displayW) + "px";
   viewerImg.style.height = "auto";
@@ -13750,6 +13763,58 @@ viewerScroll.addEventListener("touchend", (e)=>{
 
 window.addEventListener("resize", ()=> applyViewerZoom());
 
+/* Mode lecture : plein écran sur la partition + écran toujours allumé. */
+(function(){
+  const wrap=document.getElementById("viewerWrap"), tb=document.getElementById("btnReadMode");
+  if(!wrap) return;
+  let on=false, fs=false;
+  const fb=document.createElement("button");
+  fb.id="btnReadFloat"; fb.type="button"; fb.className="btn"; fb.textContent="📖"; fb.setAttribute("aria-label","Mode lecture");
+  fb.style.cssText="position:absolute;right:10px;bottom:10px;z-index:30;width:52px;height:52px;border-radius:50%;font-size:24px;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);";
+  wrap.appendChild(fb);
+  function refit(){ State.view.scale=1; applyViewerZoom(); viewerScroll.scrollTo(0,0); }
+  function set(v){
+    on=v; document.body.classList.toggle("reading-mode",on);
+    fb.textContent=on?"✕":"📖"; fb.classList.toggle("copper",on);
+    if(tb) tb.classList.toggle("active",on);
+    window.ImagoAwake.set("reading",on);
+    const de=document.documentElement;
+    if(on){
+      if(de.requestFullscreen && !document.fullscreenElement){
+        de.requestFullscreen({navigationUI:"hide"}).then(()=>{ fs=true; }).catch(()=>{ fs=false; });
+      }
+      toast("Mode lecture — touchez ✕ pour sortir",2500);
+    }else{
+      fs=false;
+      if(document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{});
+    }
+    refit(); setTimeout(refit,150); setTimeout(refit,500);
+  }
+  const toggle=(e)=>{ if(e) e.stopPropagation(); set(!on); };
+  fb.addEventListener("click",toggle);
+  if(tb) tb.addEventListener("click",toggle);
+  // Sortie du plein écran par le geste/bouton Retour d'Android : on quitte aussi le mode lecture
+  document.addEventListener("fullscreenchange",()=>{
+    if(on && fs && !document.fullscreenElement && !slideshowEl.classList.contains("show")) set(false);
+  });
+})();
+
+
+
+/* Écran toujours allumé (Wake Lock) tant qu'une des raisons actives existe : "reading" (mode lecture) ou "voice" (commande vocale). */
+window.ImagoAwake=(function(){
+  const reasons=new Set(); let lock=null;
+  async function sync(){
+    try{
+      if(reasons.size && navigator.wakeLock){
+        if(!lock){ lock=await navigator.wakeLock.request("screen"); lock.addEventListener("release",()=>{ lock=null; }); }
+      }else if(lock){ const l=lock; lock=null; await l.release(); }
+    }catch(_){ lock=null; }
+  }
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") sync(); });
+  return { set(r,on){ if(on) reasons.add(r); else reasons.delete(r); sync(); } };
+})();
+
 /* Changement de page à la voix : « suivant » / « précédent » (mains libres, partition posée sur le pupitre).
    Utilise la reconnaissance vocale du navigateur (Chrome/Android : internet + autorisation du micro). */
 (function(){
@@ -13759,8 +13824,8 @@ window.addEventListener("resize", ()=> applyViewerZoom());
   if(!SR){ btn.addEventListener("click",()=>toast("Commande vocale non disponible dans ce navigateur (utilisez Chrome).",5000)); return; }
   let rec=null, wanted=false, handled={}, lastAct=0, wake=null;
   const CMDS=[
-    ["next", /\b(suivante?|suivant|prochaine?|avance|tourne)\b/i],
-    ["prev", /\b(pr[ée]c[ée]dente?|pr[ée]c[ée]dent|retour|arri[èe]re|recule)\b/i],
+    ["next", /\b(suiv\w*|prochain\w*|avance\w*|suite|apr[èe]s|tourne\w*|next)\b/i],
+    ["prev", /\b(pr[ée]c[ée]d\w*|pr[ée]s[ée]d\w*|retour\w*|arri[èe]re|recul\w*|avant)\b/i],
     ["down", /\b(bas|descend[se]?|descendre)\b/i],
     ["up",   /\b(haut|monte[sz]?|monter)\b/i],
     ["left", /\bgauche\b/i],
@@ -13789,28 +13854,47 @@ window.addEventListener("resize", ()=> applyViewerZoom());
     else if(c==="zin") zoom(0.5); else if(c==="zout") zoom(-0.5);
     toast(LABEL[c],800);
   }
-  function handle(txt, key){
-    if(handled[key]) return;
-    const found=CMDS.filter(([,re])=>re.test(txt)).map(([c])=>c);
-    if(found.length!==1) return; // rien ou ambigu
-    const c=found[0], now=Date.now();
-    if(now-lastAct<(c==="next"||c==="prev"?1200:700)) return;
-    handled[key]=true; lastAct=now; run(c);
+  let prevText="", prevLen=0, heardTimer=null, heardEl=null;
+  function showHeard(t){
+    if(!heardEl){
+      const w=document.getElementById("viewerWrap"); if(!w) return;
+      heardEl=document.createElement("div");
+      heardEl.style.cssText="position:absolute;left:10px;bottom:70px;z-index:30;max-width:70%;padding:4px 9px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font-size:13px;pointer-events:none;";
+      w.appendChild(heardEl);
+    }
+    heardEl.textContent="🎤 « "+t.trim()+" »"; heardEl.style.display="block";
+    clearTimeout(heardTimer); heardTimer=setTimeout(()=>{ if(heardEl) heardEl.style.display="none"; },3000);
+  }
+  function handle(txt){
+    let best=null, bestPos=-1;
+    for(const [c,re] of CMDS){
+      const g=new RegExp(re.source,"gi"); let m;
+      while((m=g.exec(txt))){ if(m.index>=bestPos){ bestPos=m.index; best=c; } }
+    }
+    if(!best) return;
+    const now=Date.now();
+    if(now-lastAct<(best==="next"||best==="prev"?1200:700)) return;
+    lastAct=now; run(best);
+  }
+  // Certains Chrome/Android répètent dans chaque résultat tout ce qui a déjà été dit : on ne traite que la partie nouvelle.
+  function onResults(e){
+    const n=e.results.length, text=e.results[n-1][0].transcript||"";
+    showHeard(text);
+    let delta;
+    if(n>prevLen){ delta=(prevText && text.length>prevText.length && text.startsWith(prevText)) ? text.slice(prevText.length) : text; }
+    else { let k=0; while(k<text.length && k<prevText.length && text[k]===prevText[k]) k++; delta=text.slice(k); }
+    prevLen=n; prevText=text;
+    if(delta.trim()) handle(delta);
   }
   function start(){
     rec=new SR(); rec.lang="fr-FR"; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=1;
-    handled={};
-    rec.onresult=(e)=>{ for(let i=e.resultIndex;i<e.results.length;i++) handle(e.results[i][0].transcript, i); };
+    prevText=""; prevLen=0;
+    rec.onresult=onResults;
     rec.onerror=(e)=>{ if(e.error==="not-allowed"||e.error==="service-not-allowed"){ stop(); toast("Micro refusé : autorisez-le pour ce site dans les réglages du navigateur.",6000); } };
     rec.onend=()=>{ if(wanted){ try{ start(); }catch(_){ setTimeout(()=>{ if(wanted) try{start();}catch(_){} },500); } } };
     rec.start();
   }
-  async function keepAwake(on){
-    try{
-      if(on && navigator.wakeLock){ wake=await navigator.wakeLock.request("screen"); }
-      else if(wake){ await wake.release(); wake=null; }
-    }catch(_){}
-  }
+  function keepAwake(on){ window.ImagoAwake.set("voice",on); }
   function stop(){ wanted=false; btn.classList.remove("copper"); btn.textContent="🎤 Voix"; if(rec){ rec.onend=null; try{rec.stop();}catch(_){} rec=null; } keepAwake(false); }
   btn.addEventListener("click",()=>{
     if(wanted){ stop(); toast("Commande vocale désactivée",1500); return; }
@@ -13818,7 +13902,19 @@ window.addEventListener("resize", ()=> applyViewerZoom());
     try{ start(); toast("Dites : suivant, précédent, bas, haut, gauche, droite, zoom",4000); }catch(e){ stop(); toast("Impossible de lancer le micro.",4000); }
     keepAwake(true);
   });
-  document.addEventListener("visibilitychange",()=>{ if(wanted && document.visibilityState==="visible") keepAwake(true); });
+  // Bouton micro flottant SUR l'image (toujours visible, même si la barre du haut est rognée ou défilée)
+  const wrap=document.getElementById("viewerWrap");
+  if(wrap){
+    const fb=document.createElement("button");
+    fb.id="btnVoiceFloat"; fb.type="button"; fb.className="btn"; fb.textContent="🎤";
+    fb.setAttribute("aria-label","Commande vocale");
+    fb.style.cssText="position:absolute;left:10px;bottom:10px;z-index:30;width:52px;height:52px;border-radius:50%;font-size:24px;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);";
+    fb.addEventListener("click",(e)=>{ e.stopPropagation(); btn.click(); });
+    wrap.appendChild(fb);
+    const sync=()=>{ const on=btn.classList.contains("copper"); fb.classList.toggle("copper",on); fb.textContent=on?"🎤 ON":"🎤"; fb.style.width=on?"88px":"52px"; fb.style.borderRadius=on?"26px":"50%"; fb.style.fontSize=on?"18px":"24px"; };
+    new MutationObserver(sync).observe(btn,{attributes:true,childList:true,characterData:true,subtree:true});
+    sync();
+  }
 })();
 
 
