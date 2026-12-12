@@ -1334,7 +1334,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnStripToggle" title="Afficher / masquer la bande de miniatures (marquage rapide Favori / Art / Concert / Culture / Partition sans charger l'image)">🎞 Miniatures</button>
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v7 lecture</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v8 lecture</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -13843,22 +13843,30 @@ window.ImagoAwake=(function(){
       const r=slideshowStageEl.getBoundingClientRect();
       loupeX-=dx*r.width*0.6; loupeY-=dy*r.height*0.6; applyLoupeTransform();
     }else{
+      const maxX=viewerScroll.scrollWidth-viewerScroll.clientWidth, maxY=viewerScroll.scrollHeight-viewerScroll.clientHeight;
+      if((dx && maxX<=2) || (dy && maxY<=2)) return "image entière visible : dites « zoom » d'abord";
       viewerScroll.scrollBy({left:dx*viewerScroll.clientWidth*0.8, top:dy*viewerScroll.clientHeight*0.8, behavior:"smooth"});
     }
   }
   function zoom(d){
     if(slideshowEl.classList.contains("show") && State.slideshowMode==="loupe"){ loupeZoom=Math.min(8,Math.max(0.5,loupeZoom+d)); applyLoupeTransform(); }
-    else setZoom(State.view.scale+d);
+    else{
+      const before=State.view.scale;
+      setZoom(before+d);
+      applyViewerZoom(); requestAnimationFrame(applyViewerZoom);
+      return "×"+State.view.scale.toFixed(1)+(State.view.scale===before?" (limite)":"");
+    }
   }
   const LABEL={next:"▶ Suivant",prev:"◀ Précédent",down:"▼ Bas",up:"▲ Haut",left:"◀ Gauche",right:"▶ Droite",zin:"🔍 Zoom +",zout:"🔍 Zoom –",read:"📖 Mode lecture",exit:"✕ Fin du mode lecture"};
   function run(c){
+    let note="";
     if(c==="next"||c==="prev"){ const dir=c==="next"?1:-1; if(slideshowEl.classList.contains("show")) stepSlideshow(dir); else goToImage(dir); }
-    else if(c==="down") pan(0,1); else if(c==="up") pan(0,-1);
-    else if(c==="left") pan(-1,0); else if(c==="right") pan(1,0);
-    else if(c==="zin") zoom(0.5); else if(c==="zout") zoom(-0.5);
+    else if(c==="down") note=pan(0,1); else if(c==="up") note=pan(0,-1);
+    else if(c==="left") note=pan(-1,0); else if(c==="right") note=pan(1,0);
+    else if(c==="zin") note=zoom(0.5); else if(c==="zout") note=zoom(-0.5);
     else if(c==="read"){ if(window.ImagoReading) window.ImagoReading.set(true); }
     else if(c==="exit"){ if(window.ImagoReading) window.ImagoReading.set(false); }
-    toast(LABEL[c],800);
+    toast(LABEL[c]+(note?" — "+note:""),note?2200:800);
   }
   let prevText="", prevLen=0, heardTimer=null, heardEl=null;
   function showHeard(t){
@@ -13888,7 +13896,7 @@ window.ImagoAwake=(function(){
     showHeard(text);
     let delta;
     if(n>prevLen){ delta=(prevText && text.length>prevText.length && text.startsWith(prevText)) ? text.slice(prevText.length) : text; }
-    else { let k=0; while(k<text.length && k<prevText.length && text[k]===prevText[k]) k++; delta=text.slice(k); }
+    else { let k=0; while(k<text.length && k<prevText.length && text[k]===prevText[k]) k++; while(k>0 && text[k-1]!==" ") k--; delta=text.slice(k); }
     prevLen=n; prevText=text;
     if(delta.trim()) handle(delta);
   }
