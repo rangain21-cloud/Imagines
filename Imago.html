@@ -13793,6 +13793,7 @@ window.addEventListener("resize", ()=> applyViewerZoom());
   const toggle=(e)=>{ if(e) e.stopPropagation(); set(!on); };
   fb.addEventListener("click",toggle);
   if(tb) tb.addEventListener("click",toggle);
+  window.ImagoReading={ set(v){ if(on!==!!v) set(!!v); }, get(){ return on; } };
   // Sortie du plein écran par le geste/bouton Retour d'Android : on quitte aussi le mode lecture
   document.addEventListener("fullscreenchange",()=>{
     if(on && fs && !document.fullscreenElement && !slideshowEl.classList.contains("show")) set(false);
@@ -13831,7 +13832,9 @@ window.ImagoAwake=(function(){
     ["left", /\bgauche\b/i],
     ["right",/\bdroite?\b/i],
     ["zin",  /\b(zoom|agrandi[rs]?|plus gros)\b/i],
-    ["zout", /\b(d[ée]zoom|r[ée]duis|r[ée]duire|plus petit)\b/i]
+    ["zout", /\b(d[ée]zoom|r[ée]duis|r[ée]duire|plus petit)\b/i],
+    ["read", /\b(lecture|lire|plein [ée]cran)\b/i],
+    ["exit", /\b(quitte[rz]?|sortie|sortir|sors)\b/i]
   ];
   // Déplacement DANS la même image (le cadre se déplace vers le bas / haut / gauche / droite)
   function pan(dx,dy){
@@ -13846,12 +13849,14 @@ window.ImagoAwake=(function(){
     if(slideshowEl.classList.contains("show") && State.slideshowMode==="loupe"){ loupeZoom=Math.min(8,Math.max(0.5,loupeZoom+d)); applyLoupeTransform(); }
     else setZoom(State.view.scale+d);
   }
-  const LABEL={next:"▶ Suivant",prev:"◀ Précédent",down:"▼ Bas",up:"▲ Haut",left:"◀ Gauche",right:"▶ Droite",zin:"🔍 Zoom +",zout:"🔍 Zoom –"};
+  const LABEL={next:"▶ Suivant",prev:"◀ Précédent",down:"▼ Bas",up:"▲ Haut",left:"◀ Gauche",right:"▶ Droite",zin:"🔍 Zoom +",zout:"🔍 Zoom –",read:"📖 Mode lecture",exit:"✕ Fin du mode lecture"};
   function run(c){
     if(c==="next"||c==="prev"){ const dir=c==="next"?1:-1; if(slideshowEl.classList.contains("show")) stepSlideshow(dir); else goToImage(dir); }
     else if(c==="down") pan(0,1); else if(c==="up") pan(0,-1);
     else if(c==="left") pan(-1,0); else if(c==="right") pan(1,0);
     else if(c==="zin") zoom(0.5); else if(c==="zout") zoom(-0.5);
+    else if(c==="read"){ if(window.ImagoReading) window.ImagoReading.set(true); }
+    else if(c==="exit"){ if(window.ImagoReading) window.ImagoReading.set(false); }
     toast(LABEL[c],800);
   }
   let prevText="", prevLen=0, heardTimer=null, heardEl=null;
@@ -13873,7 +13878,7 @@ window.ImagoAwake=(function(){
     }
     if(!best) return;
     const now=Date.now();
-    if(now-lastAct<(best==="next"||best==="prev"?1200:700)) return;
+    if(now-lastAct<(best==="next"||best==="prev"||best==="read"||best==="exit"?1200:700)) return;
     lastAct=now; run(best);
   }
   // Certains Chrome/Android répètent dans chaque résultat tout ce qui a déjà été dit : on ne traite que la partie nouvelle.
@@ -13899,7 +13904,7 @@ window.ImagoAwake=(function(){
   btn.addEventListener("click",()=>{
     if(wanted){ stop(); toast("Commande vocale désactivée",1500); return; }
     wanted=true; btn.classList.add("copper"); btn.textContent="🎤 Voix ON";
-    try{ start(); toast("Dites : suivant, précédent, bas, haut, gauche, droite, zoom",4000); }catch(e){ stop(); toast("Impossible de lancer le micro.",4000); }
+    try{ start(); toast("Dites : suivant, précédent, bas, haut, gauche, droite, zoom, lecture, quitter",5000); }catch(e){ stop(); toast("Impossible de lancer le micro.",4000); }
     keepAwake(true);
   });
   // Bouton micro flottant SUR l'image (toujours visible, même si la barre du haut est rognée ou défilée)
