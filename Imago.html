@@ -1333,8 +1333,9 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnSortOrder" title="Basculer entre tri chronologique et anti-chronologique">⇅ Tri anti-chronologique</button>
       <button class="btn" id="btnStripToggle" title="Afficher / masquer la bande de miniatures (marquage rapide Favori / Art / Concert / Culture / Partition sans charger l'image)">🎞 Miniatures</button>
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
+      <button class="btn" id="btnTour" title="Parcours automatique : zoom, puis chaque zone de la page tour à tour (temps de lecture réglable, « top » pour passer à la suite)">▶ Parcours</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v9 lecture</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v10 parcours</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -13817,6 +13818,105 @@ window.ImagoAwake=(function(){
   return { set(r,on){ if(on) reasons.add(r); else reasons.delete(r); sync(); } };
 })();
 
+
+/* Parcours automatique d'une partition zoomée : zones visitées l'une après l'autre.
+   - téléphone en PORTRAIT : on descend dans une colonne, puis « monte et droite » (un seul mouvement) vers la colonne suivante ;
+   - téléphone en PAYSAGE  : on va vers la droite sur une ligne, puis « descend et gauche » (un seul mouvement) vers la ligne suivante.
+   Sur chaque zone : temps de lecture (« décode ») réglable, ou signal vocal « top » pour passer à la suivante.
+   Quand l'image est finie, on passe à l'image suivante et on recommence. */
+window.ImagoTour=(function(){
+  let active=false, scale=2, order=[], idx=0, deadline=Infinity, sec=10, lastSec=10, tick=null, el=null, gen=0;
+  try{ const v=parseFloat(localStorage.getItem("imago_tour_sec")); if(!isNaN(v) && v>=0 && v<=60){ sec=v; if(v>0) lastSec=v; } }catch(_){}
+  const save=()=>{ try{ localStorage.setItem("imago_tour_sec",String(sec)); }catch(_){} };
+  const vs=()=>document.getElementById("viewerScroll");
+
+  function say(){
+    if(!active) return;
+    if(!el){
+      const w=document.getElementById("viewerWrap"); if(!w) return;
+      el=document.createElement("div");
+      el.style.cssText="position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:31;padding:3px 10px;border-radius:12px;background:rgba(0,0,0,.6);color:#fff;font-size:12px;pointer-events:none;white-space:nowrap;";
+      w.appendChild(el);
+    }
+    const list=activePhotos(), left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+    el.textContent="▶ image "+((State.viewIndex||0)+1)+"/"+list.length+" · zone "+(order.length?idx+1:0)+"/"+order.length+" · "+(sec>0 ? (isFinite(deadline)?left+" s":"⏱ "+sec+" s") : "dites « top »");
+  }
+  function layout(){
+    const v=vs(), cw=v.clientWidth, ch=v.clientHeight;
+    const sw=v.scrollWidth, sh=v.scrollHeight, maxX=Math.max(0,sw-cw), maxY=Math.max(0,sh-ch);
+    const nC=maxX<=2?1:Math.max(1,Math.ceil(sw/cw-0.08)), nR=maxY<=2?1:Math.max(1,Math.ceil(sh/ch-0.08));
+    const xs=Array.from({length:nC},(_,k)=>nC===1?0:Math.round(maxX*k/(nC-1)));
+    const ys=Array.from({length:nR},(_,k)=>nR===1?0:Math.round(maxY*k/(nR-1)));
+    order=[];
+    if(ch>cw){ for(let c=0;c<nC;c++) for(let r=0;r<nR;r++) order.push({x:xs[c],y:ys[r]}); }   // portrait : colonne par colonne
+    else     { for(let r=0;r<nR;r++) for(let c=0;c<nC;c++) order.push({x:xs[c],y:ys[r]}); }   // paysage  : ligne par ligne
+  }
+  function go(i,instant){
+    idx=i; const t=order[i]; if(!t) return;
+    vs().scrollTo({left:t.x,top:t.y,behavior:instant?"auto":"smooth"});   // un seul mouvement, même en diagonale
+    deadline = sec>0 ? Date.now()+sec*1000+(instant?0:400) : Infinity;
+    say();
+  }
+  function whenReady(cb){
+    let n=0; const t=setInterval(()=>{
+      n++; const im=document.getElementById("viewerImg"), ok=!!(im && im.complete && im.naturalWidth>0);
+      if(ok || n>50){ clearInterval(t); cb(ok); }
+    },100);
+  }
+  function startImage(){
+    const g=++gen; order=[]; idx=0; deadline=Infinity; say();
+    whenReady((ok)=>{
+      if(!active || g!==gen) return;
+      State.view.scale=ok?scale:1; applyViewerZoom(); vs().scrollTo(0,0);
+      requestAnimationFrame(()=>{
+        if(!active || g!==gen) return;
+        if(ok) layout(); else order=[{x:0,y:0}];
+        if(!order.length) order=[{x:0,y:0}];
+        go(0,true);
+      });
+    });
+  }
+  function nextStep(){
+    if(!active) return;
+    if(order.length && idx+1<order.length) go(idx+1);
+    else{
+      const list=activePhotos();
+      if((State.viewIndex||0)>=list.length-1){ stop(); toast("🎼 Fin de la partition",2500); return; }
+      goToImage(1); startImage();
+    }
+  }
+  function start(){
+    if(active){ startImage(); return; }
+    if(!activePhotos().length){ toast("Aucune image à parcourir",2500); return; }
+    const cur=State.view.scale; scale = cur>1.05 ? cur : 2;
+    active=true; window.ImagoAwake.set("tour",true);
+    let delay=0;
+    if(window.ImagoReading && !window.ImagoReading.get()){ window.ImagoReading.set(true); delay=750; }   // laisse le mode lecture se mettre en place
+    const b=document.getElementById("btnTour"); if(b){ b.classList.add("copper"); b.textContent="■ Parcours"; }
+    tick=setInterval(()=>{ if(active){ if(order.length && Date.now()>=deadline) nextStep(); else say(); } },250);
+    toast("▶ Parcours : "+(sec>0?sec+" s par zone":"dites « top » à chaque zone"),2500);
+    setTimeout(()=>{ if(active) startImage(); },delay);
+  }
+  function stop(){
+    if(!active) return; active=false; gen++; clearInterval(tick); tick=null;
+    if(el){ el.remove(); el=null; } window.ImagoAwake.set("tour",false);
+    const b=document.getElementById("btnTour"); if(b){ b.classList.remove("copper"); b.textContent="▶ Parcours"; }
+    toast("■ Parcours arrêté",1500);
+  }
+  const api={
+    isActive:()=>active, start, stop,
+    top(){ if(!active){ toast("Top : le parcours n'est pas lancé (dites « parcours »)",2500); return; } nextStep(); },
+    nav(dir){ goToImage(dir); if(active) startImage(); },
+    restart(){ if(active) startImage(); },
+    zoomBy(d){ scale=Math.min(8,Math.max(1.2,scale+d)); toast("🔍 Parcours ×"+scale.toFixed(1),1200); startImage(); },
+    adjust(d){ sec=sec===0?lastSec:Math.min(60,Math.max(2,sec+d)); lastSec=sec; save(); if(active && order.length) deadline=Date.now()+sec*1000; toast("⏱ "+sec+" s par zone",1500); },
+    setManual(m){ if(m){ sec=0; } else { sec=lastSec||10; } save(); deadline=Infinity; if(active && order.length && sec>0) deadline=Date.now()+sec*1000; toast(m?"⏱ Manuel : dites « top » pour passer à la zone suivante":"⏱ Minuterie "+sec+" s par zone",2500); }
+  };
+  document.addEventListener("DOMContentLoaded",()=>{});
+  const tb=document.getElementById("btnTour"); if(tb) tb.addEventListener("click",()=>{ active?stop():start(); });
+  return api;
+})();
+
 /* Changement de page à la voix : « suivant » / « précédent » (mains libres, partition posée sur le pupitre).
    Utilise la reconnaissance vocale du navigateur (Chrome/Android : internet + autorisation du micro). */
 (function(){
@@ -13835,7 +13935,16 @@ window.ImagoAwake=(function(){
     ["zin",  /(\bzoom\b|\bplus\b|\+|agrandi[rs]?)/i],
     ["zout", /(d[ée]zoom|r[ée]duis|r[ée]duire|\bmoins\b|plus petit|(?:^|\s)[-–−](?=\s|$))/i],
     ["read", /\b(lecture|lire|lis|plein [ée]cran)\b/i],
-    ["exit", /\b(quitt\w*|sort\w*|sors|sortie|normal)\b/i]
+    ["exit", /\b(quitt\w*|sort\w*|sors|sortie|normal)\b/i],
+    ["tour", /\b(parcours|d[ée]filement|d[ée]fil\w*|auto(?:matique)?)\b/i],
+    ["stop", /\b(pause|stop|arr[êe]t\w*)\b/i],
+    ["top",  /\b(top|tops|ok|okay|go)\b/i],
+    ["slow", /\b(plus lent|ralenti\w*|lent|lentement)\b/i],
+    ["fast", /\b(plus vite|plus rapide|rapide|vite|acc[ée]l[èe]re\w*)\b/i],
+    ["manual",/\bmanuel\w*\b/i],
+    ["timer",/\b(chrono|minuterie|minuteur)\b/i],
+    ["first",/\b(premi[èe]re?|premier|d[ée]but)\b/i],
+    ["last", /\b(derni[èe]re?|dernier)\b/i]
   ];
   // Déplacement DANS la même image (le cadre se déplace vers le bas / haut / gauche / droite)
   function pan(dx,dy){
@@ -13857,15 +13966,20 @@ window.ImagoAwake=(function(){
       return "×"+State.view.scale.toFixed(1)+(State.view.scale===before?" (limite)":"");
     }
   }
-  const LABEL={next:"▶ Suivant",prev:"◀ Précédent",down:"▼ Bas",up:"▲ Haut",left:"◀ Gauche",right:"▶ Droite",zin:"🔍 Zoom +",zout:"🔍 Zoom –",read:"📖 Mode lecture",exit:"✕ Fin du mode lecture"};
+  const LABEL={tour:"▶ Parcours",stop:"■ Stop",top:"✔ Top",slow:"🐢 Plus lent",fast:"🐇 Plus vite",manual:"✋ Manuel",timer:"⏱ Minuterie",first:"⏮ Première page",last:"⏭ Dernière page",next:"▶ Suivant",prev:"◀ Précédent",down:"▼ Bas",up:"▲ Haut",left:"◀ Gauche",right:"▶ Droite",zin:"🔍 Zoom +",zout:"🔍 Zoom –",read:"📖 Mode lecture",exit:"✕ Fin du mode lecture"};
   function run(c){
     let note="";
-    if(c==="next"||c==="prev"){ const dir=c==="next"?1:-1; if(slideshowEl.classList.contains("show")) stepSlideshow(dir); else goToImage(dir); }
+    const T=window.ImagoTour;
+    if(c==="next"||c==="prev"){ const dir=c==="next"?1:-1; if(slideshowEl.classList.contains("show")) stepSlideshow(dir); else if(T.isActive()) T.nav(dir); else goToImage(dir); }
+    else if(c==="tour") T.start(); else if(c==="stop") T.stop(); else if(c==="top") T.top();
+    else if(c==="slow") T.adjust(2); else if(c==="fast") T.adjust(-2);
+    else if(c==="manual") T.setManual(true); else if(c==="timer") T.setManual(false);
+    else if(c==="first"||c==="last"){ const L=activePhotos(); if(L.length){ goToImage((c==="first"?0:L.length-1)-(State.viewIndex||0)); T.restart(); } }
     else if(c==="down") note=pan(0,1); else if(c==="up") note=pan(0,-1);
     else if(c==="left") note=pan(-1,0); else if(c==="right") note=pan(1,0);
-    else if(c==="zin") note=zoom(0.5); else if(c==="zout") note=zoom(-0.5);
+    else if(c==="zin"){ if(window.ImagoTour.isActive()) window.ImagoTour.zoomBy(0.25); else note=zoom(0.5); } else if(c==="zout"){ if(window.ImagoTour.isActive()) window.ImagoTour.zoomBy(-0.25); else note=zoom(-0.5); }
     else if(c==="read"){ if(window.ImagoReading) window.ImagoReading.set(true); }
-    else if(c==="exit"){ if(window.ImagoReading) window.ImagoReading.set(false); }
+    else if(c==="exit"){ window.ImagoTour.stop(); if(window.ImagoReading) window.ImagoReading.set(false); }
     toast(LABEL[c]+(note?" — "+note:""),note?2200:800);
   }
   let prevText="", prevLen=0, firedIdx=0, heardTimer=null, heardEl=null;
