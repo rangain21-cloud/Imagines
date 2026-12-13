@@ -1334,7 +1334,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnStripToggle" title="Afficher / masquer la bande de miniatures (marquage rapide Favori / Art / Concert / Culture / Partition sans charger l'image)">🎞 Miniatures</button>
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v8 lecture</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v9 lecture</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -13826,16 +13826,16 @@ window.ImagoAwake=(function(){
   if(!SR){ btn.addEventListener("click",()=>toast("Commande vocale non disponible dans ce navigateur (utilisez Chrome).",5000)); return; }
   let rec=null, wanted=false, handled={}, lastAct=0, wake=null;
   const CMDS=[
-    ["next", /\b(suiv\w*|prochain\w*|avance\w*|suite|apr[èe]s|tourne\w*|next)\b/i],
-    ["prev", /\b(pr[ée]c[ée]d\w*|pr[ée]s[ée]d\w*|retour\w*|arri[èe]re|recul\w*|avant)\b/i],
-    ["down", /\b(bas|descend[se]?|descendre)\b/i],
+    ["next", /\b(suiv\w*|prochain\w*|avance\w*|suite|apr[èe]s|next)\b/i],
+    ["prev", /\b(pr[ée]c[ée]d\w*|pr[ée]s[ée]d\w*|recul\w*|arri[èe]re|avant)\b/i],
+    ["down", /\b(bas|descend\w*|descente)\b/i],
     ["up",   /\b(haut|monte[sz]?|monter)\b/i],
-    ["left", /\bgauche\b/i],
-    ["right",/\bdroite?\b/i],
-    ["zin",  /\b(zoom|agrandi[rs]?|plus gros)\b/i],
-    ["zout", /\b(d[ée]zoom|r[ée]duis|r[ée]duire|plus petit)\b/i],
-    ["read", /\b(lecture|lire|plein [ée]cran)\b/i],
-    ["exit", /\b(quitte[rz]?|sortie|sortir|sors)\b/i]
+    ["left", /\b(gauche|babord)\b/i],
+    ["right",/\b(droite?|tribord)\b/i],
+    ["zin",  /(\bzoom\b|\bplus\b|\+|agrandi[rs]?)/i],
+    ["zout", /(d[ée]zoom|r[ée]duis|r[ée]duire|\bmoins\b|plus petit|(?:^|\s)[-–−](?=\s|$))/i],
+    ["read", /\b(lecture|lire|lis|plein [ée]cran)\b/i],
+    ["exit", /\b(quitt\w*|sort\w*|sors|sortie|normal)\b/i]
   ];
   // Déplacement DANS la même image (le cadre se déplace vers le bas / haut / gauche / droite)
   function pan(dx,dy){
@@ -13868,27 +13868,29 @@ window.ImagoAwake=(function(){
     else if(c==="exit"){ if(window.ImagoReading) window.ImagoReading.set(false); }
     toast(LABEL[c]+(note?" — "+note:""),note?2200:800);
   }
-  let prevText="", prevLen=0, heardTimer=null, heardEl=null;
+  let prevText="", prevLen=0, firedIdx=0, heardTimer=null, heardEl=null;
   function showHeard(t){
     if(!heardEl){
       const w=document.getElementById("viewerWrap"); if(!w) return;
       heardEl=document.createElement("div");
-      heardEl.style.cssText="position:absolute;left:10px;bottom:70px;z-index:30;max-width:70%;padding:4px 9px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font-size:13px;pointer-events:none;";
-      w.appendChild(heardEl);
+      heardEl.style.cssText="position:fixed;z-index:30;max-width:60%;padding:4px 9px;border-radius:12px;background:rgba(0,0,0,.65);color:#fff;font-size:13px;pointer-events:none;";
+      w.appendChild(heardEl); if(window.ImagoPlaceUI) window.ImagoPlaceUI();
     }
     heardEl.textContent="🎤 « "+t.trim()+" »"; heardEl.style.display="block";
     clearTimeout(heardTimer); heardTimer=setTimeout(()=>{ if(heardEl) heardEl.style.display="none"; },3000);
   }
   function handle(txt){
-    let best=null, bestPos=-1;
+    const hits=[];
     for(const [c,re] of CMDS){
       const g=new RegExp(re.source,"gi"); let m;
-      while((m=g.exec(txt))){ if(m.index>=bestPos){ bestPos=m.index; best=c; } }
+      while((m=g.exec(txt))){ hits.push({c,s:m.index,e:m.index+m[0].length}); if(!m[0].length) g.lastIndex++; }
     }
-    if(!best) return;
-    const now=Date.now();
-    if(now-lastAct<(best==="next"||best==="prev"||best==="read"||best==="exit"?1200:700)) return;
-    lastAct=now; run(best);
+    const keep=hits.filter(h=>!hits.some(o=>o!==h && o.s<=h.s && o.e>=h.e && (o.e-o.s)>(h.e-h.s)));
+    if(!keep.length) return false;
+    keep.sort((x,y)=>x.s-y.s);
+    const best=keep[keep.length-1].c, now=Date.now();
+    if(now-lastAct<(best==="next"||best==="prev"||best==="read"||best==="exit"?1200:700)) return false;
+    lastAct=now; run(best); return true;
   }
   // Certains Chrome/Android répètent dans chaque résultat tout ce qui a déjà été dit : on ne traite que la partie nouvelle.
   function onResults(e){
@@ -13898,11 +13900,19 @@ window.ImagoAwake=(function(){
     if(n>prevLen){ delta=(prevText && text.length>prevText.length && text.startsWith(prevText)) ? text.slice(prevText.length) : text; }
     else { let k=0; while(k<text.length && k<prevText.length && text[k]===prevText[k]) k++; while(k>0 && text[k-1]!==" ") k--; delta=text.slice(k); }
     prevLen=n; prevText=text;
-    if(delta.trim()) handle(delta);
+    let fired = delta.trim() ? handle(delta) : false;
+    if(fired) firedIdx=n;
+    const last=e.results[n-1];
+    if(last.isFinal && !fired && firedIdx!==n){
+      for(let a=1;a<last.length;a++){
+        const t=(last[a].transcript||"").trim();
+        if(t && t.split(/\s+/).length<=2 && handle(t)){ firedIdx=n; break; }
+      }
+    }
   }
   function start(){
-    rec=new SR(); rec.lang="fr-FR"; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=1;
-    prevText=""; prevLen=0;
+    rec=new SR(); rec.lang="fr-FR"; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=3;
+    prevText=""; prevLen=0; firedIdx=0;
     rec.onresult=onResults;
     rec.onerror=(e)=>{ if(e.error==="not-allowed"||e.error==="service-not-allowed"){ stop(); toast("Micro refusé : autorisez-le pour ce site dans les réglages du navigateur.",6000); } };
     rec.onend=()=>{ if(wanted){ try{ start(); }catch(_){ setTimeout(()=>{ if(wanted) try{start();}catch(_){} },500); } } };
@@ -13922,12 +13932,32 @@ window.ImagoAwake=(function(){
     const fb=document.createElement("button");
     fb.id="btnVoiceFloat"; fb.type="button"; fb.className="btn"; fb.textContent="🎤";
     fb.setAttribute("aria-label","Commande vocale");
-    fb.style.cssText="position:absolute;left:10px;bottom:10px;z-index:30;width:52px;height:52px;border-radius:50%;font-size:24px;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);";
+    fb.style.cssText="position:fixed;z-index:30;width:52px;height:52px;border-radius:50%;font-size:24px;padding:0;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.5);";
     fb.addEventListener("click",(e)=>{ e.stopPropagation(); btn.click(); });
     wrap.appendChild(fb);
     const sync=()=>{ const on=btn.classList.contains("copper"); fb.classList.toggle("copper",on); fb.textContent=on?"🎤 ON":"🎤"; fb.style.width=on?"88px":"52px"; fb.style.borderRadius=on?"26px":"50%"; fb.style.fontSize=on?"18px":"24px"; };
     new MutationObserver(sync).observe(btn,{attributes:true,childList:true,characterData:true,subtree:true});
     sync();
+    // Le micro du téléphone est sur son bord BAS : en portrait, en bas ; en paysage, à droite ou à gauche selon le sens de rotation.
+    function placeUI(){
+      let ang=(screen.orientation && typeof screen.orientation.angle==="number") ? screen.orientation.angle : (window.orientation||0);
+      ang=((ang%360)+360)%360;
+      const edge = ang===90 ? "right" : ang===270 ? "left" : ang===180 ? "top" : "bottom";
+      const m="10px", gap="72px";
+      const sa=(side)=>"env(safe-area-inset-"+side+",0px)";
+      const put=(el,pos)=>{ el.style.left=el.style.right=el.style.top=el.style.bottom=el.style.transform=""; Object.assign(el.style,pos); };
+      const P={
+        bottom:{mic:{left:"50%",bottom:"calc("+m+" + "+sa("bottom")+")",transform:"translateX(-50%)"}, bub:{left:"50%",bottom:"calc("+gap+" + "+sa("bottom")+")",transform:"translateX(-50%)"}},
+        top:   {mic:{left:"50%",top:"calc("+m+" + "+sa("top")+")",transform:"translateX(-50%)"},       bub:{left:"50%",top:"calc("+gap+" + "+sa("top")+")",transform:"translateX(-50%)"}},
+        right: {mic:{right:"calc("+m+" + "+sa("right")+")",top:"50%",transform:"translateY(-50%)"},    bub:{right:"calc("+gap+" + "+sa("right")+")",top:"50%",transform:"translateY(-50%)"}},
+        left:  {mic:{left:"calc("+m+" + "+sa("left")+")",top:"50%",transform:"translateY(-50%)"},      bub:{left:"calc("+gap+" + "+sa("left")+")",top:"50%",transform:"translateY(-50%)"}}
+      }[edge];
+      put(fb,P.mic); if(heardEl) put(heardEl,P.bub);
+    }
+    window.ImagoPlaceUI=placeUI; placeUI();
+    if(screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener("change",placeUI);
+    window.addEventListener("orientationchange",()=>setTimeout(placeUI,200));
+    window.addEventListener("resize",placeUI);
   }
 })();
 
