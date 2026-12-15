@@ -1350,7 +1350,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnTour" title="Parcours automatique : zoom, puis chaque zone de la page tour à tour (temps de lecture réglable, « top » pour passer à la suite)">▶ Parcours</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v12 lieux</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v13 lieux</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -6206,30 +6206,83 @@ function uniqueAuteurValues(){
    et réduit les listes aux seules valeurs compatibles. Filtre = ET entre niveaux, OU à l'intérieur d'un niveau. */
 var LIEU_ORDER = ["pays","region","departement","commune"];
 var LIEU_LEVELS = [["pays","Pays"],["region","Région"],["departement","Département"],["commune","Commune"]];
-var _lieuHier = null, _lieuCache = null, _lieuGV = 0, _lieuGC = null;
+var _lieuHier = null, _lieuCache = null, _lieuIdx = null, _lieuGV = 0, _lieuGC = null;
 function lieuHierGet(){
   if(_lieuHier === null){ try{ _lieuHier = JSON.parse(localStorage.getItem("imago_lieu_hier") || "{}") || {}; }catch(e){ _lieuHier = {}; } }
   return _lieuHier;
 }
-function lieuHierPersist(){ try{ localStorage.setItem("imago_lieu_hier", JSON.stringify(lieuHierGet())); }catch(e){} _lieuCache = null; }
+function lieuHierPersist(){ try{ localStorage.setItem("imago_lieu_hier", JSON.stringify(lieuHierGet())); }catch(e){} lieuReset(); }
 function lieuHierRemember(str, lv){
   str = (str||"").trim(); if(!str) return;
-  lieuHierGet()[str] = {commune:lv.commune||"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true};
+  lieuHierGet()[str] = {commune:lv.commune||"", site:"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true, v:2};
   lieuHierPersist();
 }
+/* --- Connaissances embarquées : pays (en français), départements et régions de France, provinces du Canada --- */
+function lieuKey(t){ return (t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[’`´]/g,"'").replace(/[\s\-–_.]+/g," ").trim(); }
+var LIEU_PAYS = new Set(("France,Allemagne,Italie,Espagne,Portugal,Belgique,Pays-Bas,Hollande,Luxembourg,Suisse,Autriche,Royaume-Uni,Grande-Bretagne,Angleterre,Ecosse,Pays de Galles,Irlande du Nord,Irlande,Islande,Norvege,Suede,Finlande,Danemark,Pologne,Republique tcheque,Tchequie,Slovaquie,Hongrie,Roumanie,Bulgarie,Grece,Chypre,Malte,Croatie,Slovenie,Serbie,Bosnie-Herzegovine,Montenegro,Macedoine du Nord,Albanie,Kosovo,Moldavie,Ukraine,Bielorussie,Russie,Estonie,Lettonie,Lituanie,Turquie,Georgie,Armenie,Azerbaidjan,Kazakhstan,Ouzbekistan,Turkmenistan,Kirghizistan,Tadjikistan,Monaco,Andorre,Liechtenstein,Saint-Marin,Vatican,Canada,Etats-Unis,Etats-Unis d'Amerique,USA,US,Mexique,Guatemala,Belize,Honduras,Salvador,Nicaragua,Costa Rica,Panama,Cuba,Haiti,Republique dominicaine,Jamaique,Bahamas,Barbade,Trinite-et-Tobago,Colombie,Venezuela,Guyana,Suriname,Bresil,Equateur,Perou,Bolivie,Paraguay,Uruguay,Argentine,Chili,Maroc,Algerie,Tunisie,Libye,Egypte,Mauritanie,Mali,Niger,Tchad,Soudan,Soudan du Sud,Senegal,Gambie,Guinee,Guinee-Bissau,Sierra Leone,Liberia,Cote d'Ivoire,Burkina Faso,Ghana,Togo,Benin,Nigeria,Cameroun,Gabon,Congo,Republique du Congo,Republique democratique du Congo,Centrafrique,Republique centrafricaine,Guinee equatoriale,Ethiopie,Erythree,Djibouti,Somalie,Kenya,Ouganda,Rwanda,Burundi,Tanzanie,Mozambique,Zambie,Zimbabwe,Malawi,Angola,Namibie,Botswana,Afrique du Sud,Lesotho,Eswatini,Madagascar,Maurice,Seychelles,Comores,Cap-Vert,Sao Tome-et-Principe,Israel,Palestine,Liban,Syrie,Jordanie,Irak,Iran,Arabie saoudite,Yemen,Oman,Emirats arabes unis,Qatar,Bahrein,Koweit,Afghanistan,Pakistan,Inde,Nepal,Bhoutan,Bangladesh,Sri Lanka,Maldives,Chine,Mongolie,Japon,Coree du Sud,Coree du Nord,Taiwan,Hong Kong,Macao,Vietnam,Viet Nam,Laos,Cambodge,Thailande,Birmanie,Myanmar,Malaisie,Singapour,Indonesie,Brunei,Philippines,Timor oriental,Australie,Nouvelle-Zelande,Papouasie-Nouvelle-Guinee,Fidji,Samoa,Tonga,Vanuatu,Nouvelle-Caledonie,Polynesie francaise,Germany,Italy,Spain,Switzerland,Belgium,Netherlands,United Kingdom,UK,United States,Greece,Morocco,Tunisia,Japan,China,India,Brazil,Mexico,Norway,Sweden,Denmark,Austria,Ireland,Poland,Turkey,Egypt,Thailand").split(",").map(lieuKey));
+var LIEU_DEPTS = new Set(("Ain,Aisne,Allier,Alpes-de-Haute-Provence,Hautes-Alpes,Alpes-Maritimes,Ardeche,Ardennes,Ariege,Aube,Aude,Aveyron,Bouches-du-Rhone,Calvados,Cantal,Charente,Charente-Maritime,Cher,Correze,Corse-du-Sud,Haute-Corse,Cote-d'Or,Cotes-d'Armor,Creuse,Dordogne,Doubs,Drome,Eure,Eure-et-Loir,Finistere,Gard,Haute-Garonne,Gers,Gironde,Herault,Ille-et-Vilaine,Indre,Indre-et-Loire,Isere,Jura,Landes,Loir-et-Cher,Loire,Haute-Loire,Loire-Atlantique,Loiret,Lot,Lot-et-Garonne,Lozere,Maine-et-Loire,Manche,Marne,Haute-Marne,Mayenne,Meurthe-et-Moselle,Meuse,Morbihan,Moselle,Nievre,Nord,Oise,Orne,Pas-de-Calais,Puy-de-Dome,Pyrenees-Atlantiques,Hautes-Pyrenees,Pyrenees-Orientales,Bas-Rhin,Haut-Rhin,Rhone,Haute-Saone,Saone-et-Loire,Sarthe,Savoie,Haute-Savoie,Paris,Seine-Maritime,Seine-et-Marne,Yvelines,Deux-Sevres,Somme,Tarn,Tarn-et-Garonne,Var,Vaucluse,Vendee,Vienne,Haute-Vienne,Vosges,Yonne,Territoire de Belfort,Essonne,Hauts-de-Seine,Seine-Saint-Denis,Val-de-Marne,Val-d'Oise").split(",").map(lieuKey));
+var LIEU_REGIONS_FR = new Set(("Auvergne-Rhone-Alpes,Bourgogne-Franche-Comte,Bretagne,Centre-Val de Loire,Corse,Grand Est,Hauts-de-France,Ile-de-France,Normandie,Nouvelle-Aquitaine,Occitanie,Pays de la Loire,Provence-Alpes-Cote d'Azur,PACA,Alsace,Aquitaine,Auvergne,Basse-Normandie,Haute-Normandie,Bourgogne,Franche-Comte,Champagne-Ardenne,Lorraine,Languedoc-Roussillon,Midi-Pyrenees,Limousin,Nord-Pas-de-Calais,Picardie,Poitou-Charentes,Rhone-Alpes,Guadeloupe,Martinique,Guyane,La Reunion,Reunion,Mayotte").split(",").map(lieuKey));
+var LIEU_REGIONS_CA = new Set(("Quebec,Ontario,Colombie-Britannique,Alberta,Manitoba,Saskatchewan,Nouvelle-Ecosse,Nouveau-Brunswick,Terre-Neuve-et-Labrador,Ile-du-Prince-Edouard,Yukon,Nunavut,Territoires du Nord-Ouest").split(",").map(lieuKey));
+var LIEU_ABBR = {PAC:"France", PACA:"France", QC:"Canada", ON:"Canada", BC:"Canada", AB:"Canada", MB:"Canada", SK:"Canada", NS:"Canada", NB:"Canada", NL:"Canada", PE:"Canada", PEI:"Canada", YT:"Canada", NU:"Canada", NT:"Canada"};
+function lieuIsFrance(pays){ return lieuKey(pays) === "france"; }
+function lieuIsCanada(pays){ return lieuKey(pays) === "canada"; }
+/* Découpe un texte de lieu en niveaux. Un « pays » n'est retenu que s'il existe réellement ; sinon l'élément est une commune
+   (ex. « Le Petit Travers, Carnon » : site = Le Petit Travers, commune = Carnon) dont on déduira Département / Région / Pays. */
+function lieuParse(raw){
+  raw = (raw||"").trim();
+  const r = {commune:"", departement:"", region:"", pays:"", site:""};
+  const parts = raw.split(",").map(x=>x.trim()).filter(Boolean);
+  if(!parts.length) return r;
+  const used = parts.map(()=>false);
+  for(let i = parts.length-1; i >= 0; i--) if(LIEU_PAYS.has(lieuKey(parts[i]))){ r.pays = parts[i]; used[i] = true; break; }
+  const frOk = !r.pays || lieuIsFrance(r.pays), caOk = !r.pays || lieuIsCanada(r.pays);
+  parts.forEach((x,i)=>{
+    if(used[i]) return; const k = lieuKey(x);
+    if(frOk && !r.departement && LIEU_DEPTS.has(k)){ r.departement = x; used[i] = true; if(!r.pays) r.pays = "France"; }
+    else if(frOk && !r.region && LIEU_REGIONS_FR.has(k)){ r.region = x; used[i] = true; if(!r.pays) r.pays = "France"; }
+    else if(caOk && !r.region && LIEU_REGIONS_CA.has(k)){ r.region = x; used[i] = true; if(!r.pays) r.pays = "Canada"; }
+    else if(!r.region && /^[A-Z]{2,4}$/.test(x) && LIEU_ABBR[x] && (!r.pays || lieuKey(r.pays) === lieuKey(LIEU_ABBR[x]))){ r.region = x; used[i] = true; if(!r.pays) r.pays = LIEU_ABBR[x]; }
+  });
+  let rest = parts.map((_,i)=>i).filter(i=>!used[i]);
+  if(!r.pays && parts.length >= 3 && rest.length && rest[rest.length-1] === parts.length-1){ r.pays = parts[parts.length-1]; rest.pop(); }   // « Commune, Région, Pays » (format Google Photos) avec un pays peu courant
+  if(!rest.length){
+    if(r.departement && parts[0] === r.departement) r.commune = r.departement;   // ex. « Paris, France »
+  }else if(r.pays && !lieuIsFrance(r.pays) && !lieuIsCanada(r.pays) && !r.region && rest.length >= 2){
+    r.commune = parts[rest[0]]; r.region = parts[rest[1]]; r.site = rest.slice(2).map(i=>parts[i]).join(", ");   // pays étranger : « Commune, Région, Pays »
+  }else{
+    r.commune = parts[rest[rest.length-1]]; r.site = rest.slice(0,-1).map(i=>parts[i]).join(", ");               // dernier = commune, les précédents = lieu précis
+  }
+  return r;
+}
+/* Niveaux « de base » d'un texte de lieu : géocodage mémorisé (v2) sinon découpage ; un ancien enregistrement (sans v) ne sert qu'à combler les trous. */
+function lieuBase(raw){
+  const h = lieuHierGet()[raw];
+  if(h && h.v === 2) return {commune:h.commune||"", departement:h.departement||"", region:h.region||"", pays:h.pays||"", site:h.site||""};
+  const r = lieuParse(raw);
+  if(h) ["departement","region"].forEach(L=>{ if(!r[L] && h[L]) r[L] = h[L]; });
+  if(h && !r.pays && h.pays && LIEU_PAYS.has(lieuKey(h.pays))) r.pays = h.pays;
+  return r;
+}
+function lieuIndex(){
+  if(_lieuIdx) return _lieuIdx;
+  const idx = new Map(), seen = new Set();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
+    const b = lieuBase(raw), k = lieuKey(b.commune); if(!k) continue;
+    let e = idx.get(k); if(!e) idx.set(k, e = {departement:new Set(), region:new Set(), pays:new Set()});
+    ["departement","region","pays"].forEach(L=>{ if(b[L]) e[L].add(b[L]); });
+  }
+  return (_lieuIdx = idx);
+}
+function lieuReset(){ _lieuCache = null; _lieuIdx = null; }
+/* Niveaux d'un lieu : de base, puis les niveaux manquants sont déduits de la COMMUNE (mêmes valeurs sur les autres lieux de cette commune). */
 function lieuLevels(lieu){
   lieu = (lieu||"").trim(); if(!lieu) return null;
   if(!_lieuCache) _lieuCache = new Map();
   if(_lieuCache.has(lieu)) return _lieuCache.get(lieu);
-  let r = lieuHierGet()[lieu];
-  if(!r){
-    const parts = lieu.split(",").map(x=>x.trim()).filter(Boolean);
-    r = {commune:"", departement:"", region:"", pays:""};
-    if(parts.length === 1) r.commune = parts[0];
-    else if(parts.length === 2){ r.commune = parts[0]; r.pays = parts[1]; }
-    else if(parts.length === 3){ r.commune = parts[0]; r.region = parts[1]; r.pays = parts[2]; }
-    else if(parts.length > 3){ r.commune = parts[0]; r.departement = parts[1]; r.region = parts[parts.length-2]; r.pays = parts[parts.length-1]; }
-  }
+  const r = lieuBase(lieu), e = lieuIndex().get(lieuKey(r.commune));
+  if(e) ["departement","region","pays"].forEach(L=>{ if(!r[L] && e[L].size === 1) r[L] = [...e[L]][0]; });
   _lieuCache.set(lieu, r); return r;
 }
 function lieuValue(raw, r, L){ return L === "lieu" ? raw : ((r && r[L]) || ""); }
@@ -6358,7 +6411,7 @@ function lieuToggle(key, checked){
 /* Complète Pays / Région / Département des lieux qui n'en ont pas (OpenStreetMap Nominatim, 1 requête par seconde, réponse mémorisée). */
 async function lieuEnrich(btn){
   const hier = lieuHierGet();
-  const todo = [...new Set(State.photos.filter(p=>!p.corbeille && p.lieu && p.lieu.trim()).map(p=>p.lieu.trim()))].filter(l=>!(hier[l] && hier[l].auto));
+  const todo = [...new Set(State.photos.filter(p=>!p.corbeille && p.lieu && p.lieu.trim()).map(p=>p.lieu.trim()))].filter(l=>!(hier[l] && hier[l].v === 2));
   if(!todo.length){ toast("Tous les lieux ont déjà leurs niveaux (Pays / Région / Département).", 3000); return; }
   if(navigator.onLine === false){ toast("Connexion internet nécessaire pour compléter les lieux.", 3500); return; }
   const label = btn.textContent; btn.disabled = true;
@@ -6366,12 +6419,12 @@ async function lieuEnrich(btn){
   for(let i = 0; i < todo.length; i++){
     btn.textContent = "🧭 " + (i+1) + "/" + todo.length + "…";
     try{
-      const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&accept-language=fr&q=" + encodeURIComponent(todo[i]));
+      const pz = lieuParse(todo[i]), qs = [pz.commune, pz.region, pz.pays].filter(Boolean).join(", ") || todo[i];   // on cherche la COMMUNE (pas le lieu-dit)
+      const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&accept-language=fr&q=" + encodeURIComponent(qs));
       if(!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json(), a = data[0] && data[0].address;
       if(a){
-        const parts = todo[i].split(",").map(x=>x.trim()).filter(Boolean);
-        hier[todo[i]] = {commune: parts[0] || a.village || a.town || a.city || "", departement: a.county || a.state_district || "", region: a.state || a.region || "", pays: a.country || "", auto:true};
+        hier[todo[i]] = {commune: pz.commune || a.village || a.town || a.city || "", site: pz.site || "", departement: a.county || a.state_district || pz.departement || "", region: a.state || a.region || pz.region || "", pays: a.country || pz.pays || "", auto:true, v:2};
         ok++;
       }else miss++;
     }catch(e){ stopped = true; console.warn("Compléter les lieux :", e); break; }
@@ -6388,7 +6441,7 @@ function populateFilterOptions(){
   fillSelect("fPersonnage", uniquePersonnageTokens(), State.filters.personnage);
   fillSelect("fLieu", uniqueValues("lieu"), State.filters.lieu);
   fillSelect("fType", uniqueFileTypes(), State.filters.type);
-  try{ renderLieuPanel(); }catch(e){ console.warn("Liste par Lieu :", e); }
+  try{ lieuReset(); renderLieuPanel(); }catch(e){ console.warn("Liste par Lieu :", e); }
   populateInfoModalDatalists(); // suggestions de saisie (Titre/Personnage/Lieu) de la modale Infos — voir plus bas
 }
 /* Suggestions de saisie ("tapez les 1ères lettres") pour les champs texte de
