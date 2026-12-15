@@ -361,6 +361,21 @@ body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; 
   width:100%; padding:7px 8px; border-radius:var(--radius);
   background:var(--bg-panel-2); border:1px solid var(--line); color:var(--ink); font-size:13px;
 }
+.lieu-levels{display:flex; flex-wrap:wrap; gap:4px 12px; margin-bottom:6px;}
+.lieu-levels label, .lieu-choices label{display:flex; align-items:center; gap:5px; text-transform:none; letter-spacing:0; font-size:13px; color:var(--ink); margin:0; cursor:pointer;}
+.lieu-levels input, .lieu-choices input{width:auto; padding:0; margin:0;}
+#lieuFind{margin-bottom:6px;}
+.lieu-choices{max-height:190px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg-panel-2); padding:4px 8px; font-size:13px;}
+.lieu-choices .lh{font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--copper-hi); margin:6px 0 2px;}
+.lieu-choices label{padding:3px 0;}
+.lieu-choices .n{margin-left:auto; color:var(--ink-dim); font-size:11px; padding-left:6px;}
+.lieu-choices .ctx{color:var(--ink-dim); font-size:11px;}
+.lieu-choices .none{color:var(--ink-dim); font-style:italic;}
+.lieu-chips{display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;}
+.lieu-chip{display:inline-flex; align-items:center; gap:4px; padding:2px 4px 2px 8px; border-radius:12px; background:var(--copper); color:#1a1208; font-size:11px; font-weight:600;}
+.lieu-chip button{border:0; background:transparent; color:#1a1208; cursor:pointer; font-size:13px; line-height:1; padding:0 3px;}
+.lieu-actions{display:flex; gap:6px; margin-top:6px;}
+.lieu-actions .btn{flex:1; padding:6px 8px; font-size:12px;}
 .sidebar-actions{display:flex; flex-direction:column; gap:8px; margin-top:18px;}
 /* ---------- rotation libre (curseur -60°..60°) ---------- */
 .free-rotate-panel{margin-top:2px;}
@@ -1335,7 +1350,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnTour" title="Parcours automatique : zoom, puis chaque zone de la page tour à tour (temps de lecture réglable, « top » pour passer à la suite)">▶ Parcours</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v10 parcours</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v11 lieux</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -1402,9 +1417,23 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <label for="fPersonnage">Liste par Personnage</label>
       <select id="fPersonnage"><option value="">— Tous —</option></select>
     </div>
-    <div class="search-field">
-      <label for="fLieu">Liste par Lieu</label>
-      <select id="fLieu"><option value="">— Tous —</option></select>
+    <div class="search-field" id="lieuField">
+      <label>Liste par Lieu</label>
+      <select id="fLieu" style="display:none"><option value="">— Tous —</option></select>
+      <div class="lieu-levels" id="lieuLevels" title="Niveau(x) de lieu à afficher dans la liste ci-dessous (aucune case cochée = lieux complets, tels que saisis)">
+        <label><input type="checkbox" data-level="pays"> Pays</label>
+        <label><input type="checkbox" data-level="region"> Région</label>
+        <label><input type="checkbox" data-level="departement"> Département</label>
+        <label><input type="checkbox" data-level="commune"> Commune</label>
+      </div>
+      <input type="text" id="lieuFind" placeholder="chercher un lieu…" autocomplete="off">
+      <div class="lieu-choices" id="lieuChoices"></div>
+      <div class="lieu-chips" id="lieuChips"></div>
+      <div class="lieu-actions">
+        <button type="button" class="btn reset" id="lieuClear">Tout décocher</button>
+        <button type="button" class="btn reset" id="lieuEnrich" title="Cherche sur internet (OpenStreetMap) le Pays, la Région et le Département des lieux qui n'ont pas ces informations — 1 requête par seconde, résultat mémorisé">🧭 Compléter</button>
+      </div>
+      <div class="result-count" id="lieuSummary"></div>
     </div>
     <div class="search-field">
       <label for="fFavori">Favori (O/N)</label>
@@ -5116,6 +5145,7 @@ function photoMatchesFilters(p){
   if(f.type && fileTypeOf(p) !== f.type) return false;
   if(f.personnage && !personnageTokens(p.personnage).includes(f.personnage)) return false;
   if(f.lieu && p.lieu !== f.lieu) return false;
+  if(f.lieux && f.lieux.length && !lieuMatchesSelection(p, f.lieux)) return false;
   if(f.favori === "oui" && !p.favori) return false;
   if(f.favori === "non" && p.favori) return false;
   if(f.titre){
@@ -5135,7 +5165,7 @@ function photoMatchesFilters(p){
   }
   return true;
 }
-function filtersActive(){ const f = State.filters; return !!(f.auteur || f.personnage || f.lieu || f.favori || f.type || f.titre || f.tout); }
+function filtersActive(){ const f = State.filters; return !!(f.auteur || f.personnage || f.lieu || (f.lieux && f.lieux.length) || f.favori || f.type || f.titre || f.tout); }
 function activePhotos(){
   return State.photos.filter(photoMatchesFilters).sort((a,b)=>{
     // Tri par nom de fichier (ordre naturel/alphabétique) quand le bouton
@@ -6168,11 +6198,151 @@ function uniqueAuteurValues(){
   State.photos.filter(p=>!p.corbeille).forEach(p=>{ if(p.auteur) set.add(p.auteur); });
   return [...set].sort((a,b)=>a.localeCompare(b, "fr"));
 }
+
+/* ===== Liste par Lieu « intelligente » : Pays / Région / Département / Commune =====
+   Le champ lieu d'une image est un texte libre, en général « Commune, Région, Pays » (format Google Photos) ou simplement « Commune ».
+   On en déduit les 4 niveaux (et le Département quand il est connu : lieux géocodés par GPS, ou bouton « 🧭 Compléter »).
+   On coche les niveaux à afficher, puis les lieux voulus (plusieurs possibles) : les images/vidéos de l'un OU l'autre sont affichées. */
+var LIEU_LEVELS = [["pays","Pays"],["region","Région"],["departement","Département"],["commune","Commune"]];
+var _lieuHier = null, _lieuCache = null;
+function lieuHierGet(){
+  if(_lieuHier === null){ try{ _lieuHier = JSON.parse(localStorage.getItem("imago_lieu_hier") || "{}") || {}; }catch(e){ _lieuHier = {}; } }
+  return _lieuHier;
+}
+function lieuHierPersist(){ try{ localStorage.setItem("imago_lieu_hier", JSON.stringify(lieuHierGet())); }catch(e){} _lieuCache = null; }
+function lieuHierRemember(str, lv){
+  str = (str||"").trim(); if(!str) return;
+  lieuHierGet()[str] = {commune:lv.commune||"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true};
+  lieuHierPersist();
+}
+function lieuLevels(lieu){
+  lieu = (lieu||"").trim(); if(!lieu) return null;
+  if(!_lieuCache) _lieuCache = new Map();
+  if(_lieuCache.has(lieu)) return _lieuCache.get(lieu);
+  let r = lieuHierGet()[lieu];
+  if(!r){
+    const parts = lieu.split(",").map(x=>x.trim()).filter(Boolean);
+    r = {commune:"", departement:"", region:"", pays:""};
+    if(parts.length === 1) r.commune = parts[0];
+    else if(parts.length === 2){ r.commune = parts[0]; r.pays = parts[1]; }
+    else if(parts.length === 3){ r.commune = parts[0]; r.region = parts[1]; r.pays = parts[2]; }
+    else if(parts.length > 3){ r.commune = parts[0]; r.departement = parts[1]; r.region = parts[parts.length-2]; r.pays = parts[parts.length-1]; }
+  }
+  _lieuCache.set(lieu, r); return r;
+}
+function lieuMatchesSelection(p, sel){
+  const raw = (p.lieu||"").trim(), r = lieuLevels(raw) || {commune:"",departement:"",region:"",pays:""};
+  return sel.some(k=>{
+    const i = k.indexOf(":"), L = k.slice(0,i), v = k.slice(i+1);
+    return L === "lieu" ? raw === v : (r[L]||"") === v;
+  });
+}
+function lieuKeyLabel(k){
+  const i = k.indexOf(":"), L = k.slice(0,i), v = k.slice(i+1);
+  const name = L === "lieu" ? "Lieu" : ((LIEU_LEVELS.find(x=>x[0]===L)||[L,L])[1]);
+  return name + " : " + (v || "non renseigné");
+}
+function lieuLevelsOn(){
+  try{ const a = JSON.parse(localStorage.getItem("imago_lieu_levels") || "null"); if(Array.isArray(a)) return a.filter(x=>LIEU_LEVELS.some(l=>l[0]===x)); }catch(e){}
+  return ["commune"];
+}
+function lieuNorm(t){ return (t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase(); }
+function renderLieuChips(){
+  const box = document.getElementById("lieuChips"), sum = document.getElementById("lieuSummary"); if(!box) return;
+  const sel = State.filters.lieux || [];
+  box.innerHTML = sel.map(k=>`<span class="lieu-chip">${escapeHtml(lieuKeyLabel(k))}<button type="button" data-key="${escapeHtml(k)}" title="Retirer">✕</button></span>`).join("");
+  if(sum) sum.textContent = sel.length ? `${activePhotos().length} fichier(s) affiché(s) pour cette sélection` : "";
+}
+function renderLieuPanel(){
+  const box = document.getElementById("lieuChoices"); if(!box) return;
+  const on = lieuLevelsOn(), use = on.length ? on : ["lieu"];
+  document.querySelectorAll("#lieuLevels input").forEach(c=>{ c.checked = on.includes(c.dataset.level); });
+  const sel = new Set(State.filters.lieux || []);
+  const cnt = {}, ctx = {}; use.forEach(L=>{ cnt[L] = new Map(); ctx[L] = new Map(); });
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(), r = lieuLevels(raw) || {commune:"",departement:"",region:"",pays:""};
+    for(const L of use){
+      const v = L === "lieu" ? raw : (r[L]||"");
+      cnt[L].set(v, (cnt[L].get(v)||0) + 1);
+      if(!ctx[L].has(v)) ctx[L].set(v, L==="commune" ? (r.departement||r.region||r.pays) : L==="departement" ? (r.region||r.pays) : L==="region" ? r.pays : "");
+    }
+  }
+  const q = lieuNorm((document.getElementById("lieuFind")||{}).value).trim();
+  let html = "";
+  for(const L of use){
+    const name = L === "lieu" ? "Lieux" : LIEU_LEVELS.find(x=>x[0]===L)[1];
+    let vals = [...cnt[L].keys()].sort((a,b)=> a==="" ? 1 : b==="" ? -1 : a.localeCompare(b,"fr"));
+    if(q) vals = vals.filter(v=> lieuNorm(v).includes(q));
+    if(!vals.length) continue;
+    if(use.length > 1) html += `<div class="lh">${name}</div>`;
+    for(const v of vals){
+      const key = L + ":" + v;
+      const c = ctx[L].get(v);
+      html += `<label><input type="checkbox" data-key="${escapeHtml(key)}"${sel.has(key)?" checked":""}> <span class="${v===""?"none":""}">${v===""?"— non renseigné —":escapeHtml(v)}</span>${c?` <span class="ctx">(${escapeHtml(c)})</span>`:""}<span class="n">${cnt[L].get(v)}</span></label>`;
+    }
+  }
+  box.innerHTML = html || '<span class="none">Aucun lieu' + (q ? " pour cette recherche" : " dans le catalogue") + '.</span>';
+  renderLieuChips();
+}
+function lieuSelectionChanged(){ saveFilters(); renderLieuChips(); afterFilterChange(false); }
+(function(){
+  const box = document.getElementById("lieuChoices"); if(!box) return;
+  box.addEventListener("change", e=>{
+    const k = e.target && e.target.dataset && e.target.dataset.key; if(!k) return;
+    const sel = State.filters.lieux = State.filters.lieux || [];
+    const i = sel.indexOf(k);
+    if(e.target.checked && i < 0) sel.push(k); else if(!e.target.checked && i >= 0) sel.splice(i,1);
+    e.target.blur(); lieuSelectionChanged();
+  });
+  document.getElementById("lieuChips").addEventListener("click", e=>{
+    const k = e.target && e.target.dataset && e.target.dataset.key; if(!k) return;
+    State.filters.lieux = (State.filters.lieux||[]).filter(x=>x!==k);
+    renderLieuPanel(); lieuSelectionChanged();
+  });
+  document.getElementById("lieuLevels").addEventListener("change", e=>{
+    const on = [...document.querySelectorAll("#lieuLevels input:checked")].map(c=>c.dataset.level);
+    try{ localStorage.setItem("imago_lieu_levels", JSON.stringify(on)); }catch(_){}
+    e.target.blur(); renderLieuPanel();
+  });
+  document.getElementById("lieuFind").addEventListener("input", renderLieuPanel);
+  document.getElementById("lieuClear").addEventListener("click", ()=>{ State.filters.lieux = []; renderLieuPanel(); lieuSelectionChanged(); });
+  document.getElementById("lieuEnrich").addEventListener("click", ()=> lieuEnrich(document.getElementById("lieuEnrich")));
+})();
+/* Complète Pays / Région / Département des lieux qui n'en ont pas (OpenStreetMap Nominatim, 1 requête par seconde, réponse mémorisée). */
+async function lieuEnrich(btn){
+  const hier = lieuHierGet();
+  const todo = [...new Set(State.photos.filter(p=>!p.corbeille && p.lieu && p.lieu.trim()).map(p=>p.lieu.trim()))].filter(l=>!(hier[l] && hier[l].auto));
+  if(!todo.length){ toast("Tous les lieux ont déjà leurs niveaux (Pays / Région / Département).", 3000); return; }
+  if(navigator.onLine === false){ toast("Connexion internet nécessaire pour compléter les lieux.", 3500); return; }
+  const label = btn.textContent; btn.disabled = true;
+  let ok = 0, miss = 0, stopped = false;
+  for(let i = 0; i < todo.length; i++){
+    btn.textContent = "🧭 " + (i+1) + "/" + todo.length + "…";
+    try{
+      const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&accept-language=fr&q=" + encodeURIComponent(todo[i]));
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json(), a = data[0] && data[0].address;
+      if(a){
+        const parts = todo[i].split(",").map(x=>x.trim()).filter(Boolean);
+        hier[todo[i]] = {commune: parts[0] || a.village || a.town || a.city || "", departement: a.county || a.state_district || "", region: a.state || a.region || "", pays: a.country || "", auto:true};
+        ok++;
+      }else miss++;
+    }catch(e){ stopped = true; console.warn("Compléter les lieux :", e); break; }
+    if(i % 5 === 4) lieuHierPersist();
+    await new Promise(r=>setTimeout(r, 1100));
+  }
+  lieuHierPersist(); btn.disabled = false; btn.textContent = label;
+  renderLieuPanel(); if(filtersActive()) afterFilterChange(false);
+  toast(stopped ? `Interrompu (réseau ou limite du service) : ${ok} lieu(x) complété(s).` : `🧭 ${ok} lieu(x) complété(s)` + (miss ? `, ${miss} introuvable(s)` : "") + ".", 4500);
+}
+
 function populateFilterOptions(){
   fillSelect("fAuteur", uniqueAuteurValues(), State.filters.auteur);
   fillSelect("fPersonnage", uniquePersonnageTokens(), State.filters.personnage);
   fillSelect("fLieu", uniqueValues("lieu"), State.filters.lieu);
   fillSelect("fType", uniqueFileTypes(), State.filters.type);
+  try{ renderLieuPanel(); }catch(e){ console.warn("Liste par Lieu :", e); }
   populateInfoModalDatalists(); // suggestions de saisie (Titre/Personnage/Lieu) de la modale Infos — voir plus bas
 }
 /* Suggestions de saisie ("tapez les 1ères lettres") pour les champs texte de
@@ -6207,13 +6377,15 @@ function populateInfoModalDatalists(){
    de la toute première image du catalogue. */
 const FILTERS_KEY = "imago_filters";
 function loadSavedFilters(){
-  const empty = {auteur:"", personnage:"", lieu:"", favori:"", type:"", titre:"", tout:""};
+  const empty = {auteur:"", personnage:"", lieu:"", lieux:[], favori:"", type:"", titre:"", tout:""};
   try{
     const o = JSON.parse(localStorage.getItem(FILTERS_KEY) || "null");
     if(o && typeof o === "object"){
       for(const k of Object.keys(empty)) if(typeof o[k] === "string") empty[k] = o[k];
+      if(Array.isArray(o.lieux)) empty.lieux = o.lieux.filter(x=>typeof x === "string");
     }
   }catch(e){}
+  if(empty.lieu){ empty.lieux.push("lieu:" + empty.lieu); empty.lieu = ""; } // ancien filtre « lieu exact » -> nouvelle sélection
   return empty;
 }
 function saveFilters(){
@@ -6318,7 +6490,8 @@ document.getElementById("btnSortByFileName").addEventListener("click", ()=>{
 updateSortByFileNameBtn();
 updateSortOrderBtn();
 function resetFilters(){
-  State.filters = {auteur:"", personnage:"", lieu:"", favori:"", type:"", titre:"", tout:""};
+  State.filters = {auteur:"", personnage:"", lieu:"", lieux:[], favori:"", type:"", titre:"", tout:""};
+  try{ const lf=document.getElementById("lieuFind"); if(lf) lf.value=""; renderLieuPanel(); }catch(e){}
   document.getElementById("fToutAzimut").value="";
   document.getElementById("fAuteur").value="";
   document.getElementById("fPersonnage").value="";
@@ -10340,7 +10513,9 @@ async function reverseGeocode(lat, lon){
     region = a.state;
   }
   const country = a.country || "";
-  return [locality, region, country].filter(Boolean).join(", ");
+  const placeStr = [locality, region, country].filter(Boolean).join(", ");
+  try{ lieuHierRemember(placeStr, {commune:locality, departement:a.county||a.state_district||"", region:a.state||region||"", pays:country}); }catch(e){}
+  return placeStr;
 }
 
 /* Lecture d'un fichier en data URL, avec robustesse renforcée pour Android :
@@ -17891,6 +18066,7 @@ function describeActiveFilters(){
   if(f.auteur) parts.push(`Auteur = ${f.auteur}`);
   if(f.personnage) parts.push(`Personnage = ${f.personnage}`);
   if(f.lieu) parts.push(`Lieu = ${f.lieu}`);
+  if(f.lieux && f.lieux.length) parts.push(`Lieu(x) = ${f.lieux.map(lieuKeyLabel).join(" ou ")}`);
   if(f.favori === "oui") parts.push("Favori = Oui");
   if(f.favori === "non") parts.push("Favori = Non");
   if(f.type) parts.push(`Type = ${f.type}`);
