@@ -1469,7 +1469,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
 <!-- ============== MODAL: CORRIGER LES LIEUX (commune / département / région / pays) ============== -->
 <div class="modal-overlay" id="modalLieuFix">
   <div class="modal wide">
-    <div class="modal-head"><h2>Corriger les lieux</h2><button class="modal-close" data-close="modalLieuFix">×</button></div>
+    <div class="modal-head"><h2>Corriger les lieux <small style="font-weight:400; opacity:.6; font-size:11px;">(v. synchro Drive 15/12)</small></h2><button class="modal-close" data-close="modalLieuFix">×</button></div>
     <div class="modal-body">
       <p class="drive-note" style="margin-bottom:10px;">Choisissez un lieu, indiquez sa <b>commune</b> et, si vous le souhaitez, son département, sa région et son pays (laissez vide ce que vous ne connaissez pas). Ce qui manque est déduit tant que possible ; ce que vous saisissez est prioritaire et n'est jamais écrasé par « 🧭 Compléter ».</p>
       <div class="field-row">
@@ -6253,7 +6253,7 @@ function uniqueAuteurValues(){
    et réduit les listes aux seules valeurs compatibles. Filtre = ET entre niveaux, OU à l'intérieur d'un niveau. */
 var LIEU_ORDER = ["pays","region","departement","commune"];
 var LIEU_LEVELS = [["pays","Pays"],["region","Région"],["departement","Département"],["commune","Commune"]];
-var _lieuHier = null, _lieuCache = null, _lieuIdx = null, _lieuGV = 0, _lieuGC = null;
+var _lieuHier = null, _lieuCache = null, _lieuCache2 = null, _lieuIdx = null, _lieuGV = 0, _lieuGC = null;
 function lieuHierGet(){
   if(_lieuHier === null){ try{ _lieuHier = JSON.parse(localStorage.getItem("imago_lieu_hier") || "{}") || {}; }catch(e){ _lieuHier = {}; } }
   return _lieuHier;
@@ -6341,7 +6341,7 @@ function lieuIndex(){
   }
   return (_lieuIdx = idx);
 }
-function lieuReset(){ _lieuCache = null; _lieuIdx = null; }
+function lieuReset(){ _lieuCache = null; _lieuCache2 = null; _lieuCanon = null; _lieuIdx = null; }
 /* Complète Région (depuis le département) puis Pays (depuis département / région connus). */
 function lieuDeduce(r){
   if(r.departement && !r.region){ const g = LIEU_DEPT_REGION.get(lieuKey(r.departement)); if(g) r.region = g; }
@@ -6355,7 +6355,44 @@ function lieuDeduce(r){
   return r;
 }
 /* Niveaux d'un lieu : de base, puis les niveaux manquants sont déduits de la COMMUNE (mêmes valeurs sur les autres lieux de cette commune). */
+/* Variantes d'écriture d'un même nom (casse, accents, tirets, apostrophes : « Saint-Étienne » / « saint etienne ») : une seule graphie est conservée
+   par niveau — la plus fréquente dans le catalogue, à égalité celle qui a des accents, et les noms officiels de régions / départements / pays priment. */
+var _lieuCanon = null;
+function lieuCanonMap(){
+  if(_lieuCanon) return _lieuCanon;
+  const cand = {pays:new Map(), region:new Map(), departement:new Map(), commune:new Map()};
+  const add = (L, v, w)=>{ if(!v) return; const k = lieuKey(v); if(!k) return; let m = cand[L].get(k); if(!m) cand[L].set(k, m = new Map()); m.set(v, (m.get(v)||0) + w); };
+  LIEU_PAYS_SUGGEST.forEach(v=>add("pays", v, 1000));
+  Object.keys(LIEU_REGION_DEPTS).forEach(rg=>{ add("region", rg, 1000); LIEU_REGION_DEPTS[rg].forEach(d=>add("departement", d, 1000)); });
+  const seen = new Set();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
+    const r = lieuLevelsRaw(raw) || {};
+    LIEU_ORDER.forEach(L=> add(L, r[L], 1));
+  }
+  const nonAscii = v=> (v.match(/[^\u0000-\u007f]/g)||[]).length;
+  const out = {};
+  for(const L of LIEU_ORDER){
+    out[L] = new Map();
+    cand[L].forEach((vars, k)=>{
+      let best = null, bs = -1;
+      vars.forEach((w, v)=>{ const sc = w * 100 + nonAscii(v) * 10 + (v === v.trim() ? 0 : -1) + (/[A-Z]/.test(v[0]) ? 1 : 0); if(sc > bs){ bs = sc; best = v; } });
+      out[L].set(k, best);
+    });
+  }
+  return (_lieuCanon = out);
+}
 function lieuLevels(lieu){
+  lieu = (lieu||"").trim(); if(!lieu) return null;
+  if(!_lieuCache2) _lieuCache2 = new Map();
+  if(_lieuCache2.has(lieu)) return _lieuCache2.get(lieu);
+  const raw = lieuLevelsRaw(lieu); if(!raw){ return null; }
+  const r = Object.assign({}, raw), cm = lieuCanonMap();
+  LIEU_ORDER.forEach(L=>{ if(r[L]){ const c = cm[L].get(lieuKey(r[L])); if(c) r[L] = c; } });
+  _lieuCache2.set(lieu, r); return r;
+}
+function lieuLevelsRaw(lieu){
   lieu = (lieu||"").trim(); if(!lieu) return null;
   if(!_lieuCache) _lieuCache = new Map();
   if(_lieuCache.has(lieu)) return _lieuCache.get(lieu);
@@ -6512,6 +6549,11 @@ function lfRows(onlyIncomplete){
   return (onlyIncomplete && !sc.on) ? rows.filter(x=>x.inc && !x.manual) : rows;
 }
 var _lfFocusLevel = "";   // dernier niveau (Pays / Région / Département) coché à la main dans le panneau Recherches
+function lfEmptyScopeHint(){
+  const sel = State.filters.lieux || [], noLieu = State.photos.filter(p=>!p.corbeille && !(p.lieu||"").trim() && lieuMatchesSelection(p, sel)).length;
+  return noLieu ? "⚠ Les " + noLieu + " image(s) correspondant à vos cases cochées n'ont AUCUN texte dans la rubrique Lieu (valeur « non renseigné ») : il n'y a donc rien à corriger ici. Saisissez leur lieu depuis la modale Infos de chaque image, ou décochez « non renseigné » dans Recherches."
+    : "Aucun lieu ne correspond aux cases cochées dans Recherches (décochez la case ci-dessus pour voir tous les lieux).";
+}
 function lfBulkLevels(){   // niveaux proposés au remplacement en bloc, pré-cochés : celui que vous avez coché, sinon le plus haut
   const g = lieuGroups(State.filters.lieux || []), avail = ["pays","region","departement"].filter(L=>g[L]);
   const def = avail.includes(_lfFocusLevel) ? _lfFocusLevel : avail[0];
@@ -6566,7 +6608,7 @@ function lfRender(selectRaw){
   lfEl("lfCount").textContent = rows.length + " lieu(x)";
   lfScopeUi(rows.length);
   if(rows.length){ sel.value = rows.some(x=>x.raw === selectRaw) ? selectRaw : rows[0].raw; lfLoad(sel.value); }
-  else{ ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).value = ""); lfEl("lfHint").textContent = lfScope().on ? "Aucun lieu ne correspond aux cases cochées dans Recherches." : only ? "Aucun lieu incomplet : tout est renseigné 🎉" : "Aucun lieu dans le catalogue."; }
+  else{ ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).value = ""); lfEl("lfHint").textContent = lfScope().on ? lfEmptyScopeHint() : only ? "Aucun lieu incomplet : tout est renseigné 🎉" : "Aucun lieu dans le catalogue."; }
 }
 function lfLoad(raw){
   const r = lieuLevels(raw) || {}, h = lieuHierGet()[raw];
@@ -6578,7 +6620,11 @@ function lfBuildLists(){
   Object.keys(LIEU_REGION_DEPTS).forEach(rg=>{ regions.add(rg); LIEU_REGION_DEPTS[rg].forEach(d=>depts.add(d)); });
   ["Québec","Ontario","Colombie-Britannique","Alberta","Manitoba","Nouvelle-Écosse","Nouveau-Brunswick"].forEach(x=>regions.add(x));
   for(const rec of lieuRecords()){ const r = rec.r || {}; if(r.commune) communes.add(r.commune); if(r.departement) depts.add(r.departement); if(r.region) regions.add(r.region); if(r.pays) pays.add(r.pays); }
-  const fill = (id,set)=>{ lfEl(id).innerHTML = [...set].sort((a,b)=>a.localeCompare(b,"fr")).map(v=>`<option value="${escapeHtml(v)}">`).join(""); };
+  const fill = (id,set)=>{
+    const L = {lfCommuneList:"commune", lfDeptList:"departement", lfRegionList:"region", lfPaysList:"pays"}[id], cm = lieuCanonMap()[L], byKey = new Map();
+    for(const v of set){ const k = lieuKey(v), c = (cm && cm.get(k)) || v; if(!byKey.has(k)) byKey.set(k, c); }
+    lfEl(id).innerHTML = [...byKey.values()].sort((a,b)=>a.localeCompare(b,"fr")).map(v=>`<option value="${escapeHtml(v)}">`).join("");
+  };
   fill("lfCommuneList",communes); fill("lfDeptList",depts); fill("lfRegionList",regions); fill("lfPaysList",pays);
 }
 /* Saisie : ce qui est vide est déduit (commune connue ailleurs → ses niveaux ; département → région ; région/département → pays) */
@@ -6596,7 +6642,7 @@ function lfAuto(){
     + (pz && !LIEU_PAYS.has(lieuKey(pz)) ? "⚠ « " + pz + " » n'est pas dans ma liste de pays : il sera enregistré tel quel." : "");
 }
 function lfSave(){
-  const raw = lfEl("lfSelect").value; if(!raw){ toast("Choisissez d'abord un lieu.", 2500); return; }
+  const raw = lfEl("lfSelect").value; if(!raw){ toast(lfScope().on ? "La liste est vide : voir le message sous les champs." : "Choisissez d'abord un lieu.", 3500); return; }
   lfAuto();
   const v = id=> lfEl(id).value.trim(), commune = v("lfCommune");
   if(!commune){ toast("Indiquez au moins la commune.", 3000); lfEl("lfCommune").focus(); return; }
@@ -6694,9 +6740,24 @@ function lieuSyncMerge(data){
   return changed;
 }
 function lieuSyncRefreshUi(){ try{ lieuReset(); renderLieuPanel(); if(filtersActive()) afterFilterChange(false); if(lfEl("modalLieuFix") && lfEl("modalLieuFix").classList.contains("show")){ lfBuildLists(); lfRender(lfEl("lfSelect").value); } }catch(e){ console.warn(e); } }
+/* Dossier « Imago-Prive » à la racine de Mon Drive (= G:\\Mon Drive\\Imago-Prive avec Drive pour ordinateur) ; créé s'il n'existe pas. */
+var LIEU_DRIVE_FOLDER = "Imago-Prive";
+async function ensurePriveFolder(){
+  const cached = localStorage.getItem("imago_drive_prive_folder");
+  if(cached && await driveFileStillExists(cached)) return cached;
+  const q = encodeURIComponent(`name='${LIEU_DRIVE_FOLDER}' and mimeType='application/vnd.google-apps.folder' and 'root' in parents and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&orderBy=createdTime&spaces=drive`)).json();
+  let id = j.files && j.files[0] && j.files[0].id;
+  if(!id){
+    const c = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?fields=id`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:LIEU_DRIVE_FOLDER, mimeType:"application/vnd.google-apps.folder", parents:["root"]})})).json();
+    id = c.id;
+  }
+  try{ localStorage.setItem("imago_drive_prive_folder", id); }catch(e){}
+  return id;
+}
 async function lieuxDriveSync(){
   if(!State.drive.token) throw new Error("Connectez-vous d'abord à Drive (menu ☰ → Connecter à Drive).");
-  const folderId = await ensureImaginesFolder();
+  const folderId = await ensurePriveFolder();
   const q = encodeURIComponent(`name='${LIEU_DRIVE_FILE}' and '${folderId}' in parents and trashed=false`);
   const list = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=10`)).json();
   const files = list.files || []; let changed = 0;
