@@ -1434,6 +1434,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <div class="lieu-actions">
         <button type="button" class="btn reset" id="lieuClear">Tout décocher</button>
         <button type="button" class="btn reset" id="lieuFix" title="Choisir vous-même la commune, le département, la région et le pays d'un lieu (introuvable ou mal reconnu)">✏️ Corriger</button>
+        <button type="button" class="btn reset" id="lieuSync" title="Sauvegarde vos corrections de lieux (✏️ Corriger, 🧭 Compléter) dans un fichier imago_lieux.json sur Drive et récupère celles faites sur vos autres appareils">☁️ Sync lieux</button>
         <button type="button" class="btn reset" id="lieuEnrich" title="Cherche sur internet (OpenStreetMap) le Pays, la Région et le Département des lieux qui n'ont pas ces informations — 1 requête par seconde, résultat mémorisé">🧭 Compléter</button>
       </div>
       <div class="result-count" id="lieuSummary"></div>
@@ -1474,6 +1475,9 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <div class="field-row">
         <label for="lfSelect">Lieu à corriger <span id="lfCount" style="text-transform:none; letter-spacing:0; margin-left:8px;"></span></label>
         <label style="text-transform:none; letter-spacing:0; font-size:12px; margin-bottom:6px; cursor:pointer;"><input type="checkbox" id="lfOnly" checked style="width:auto; margin-right:5px;">Seulement les lieux incomplets (⚠) — décochez pour revoir aussi ceux déjà corrigés (✔)</label>
+        <div id="lfScope" style="display:none; margin:0 0 8px; padding:7px 9px; border:1px solid var(--line, #8886); border-radius:8px; font-size:12px;">
+          <label style="text-transform:none; letter-spacing:0; cursor:pointer; margin:0;"><input type="checkbox" id="lfRestrict" checked style="width:auto; margin-right:5px;"><span id="lfScopeTxt"></span></label>
+        </div>
         <select id="lfSelect" size="7"></select>
       </div>
       <div class="field-row"><label for="lfCommune">Commune</label><input type="text" id="lfCommune" list="lfCommuneList" autocomplete="off"></div>
@@ -1481,6 +1485,20 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <div class="field-row"><label for="lfRegion">Région (facultatif)</label><input type="text" id="lfRegion" list="lfRegionList" autocomplete="off"></div>
       <div class="field-row"><label for="lfPays">Pays</label><input type="text" id="lfPays" list="lfPaysList" autocomplete="off"></div>
       <p class="drive-note" id="lfHint" style="margin:0;"></p>
+      <div id="lfBulk" style="display:none; margin-top:10px; padding:8px 10px; border:1px dashed var(--line, #8886); border-radius:8px; font-size:12px;">
+        <div style="margin-bottom:6px;"><b>Remplacer en bloc</b> pour tous les lieux de la liste (<span id="lfBulkN">0</span>) — champs à remplacer par les valeurs saisies ci-dessus :</div>
+        <label style="text-transform:none; letter-spacing:0; margin-right:12px; cursor:pointer;"><input type="checkbox" data-bulk="pays" style="width:auto; margin-right:4px;">Pays</label>
+        <label style="text-transform:none; letter-spacing:0; margin-right:12px; cursor:pointer;"><input type="checkbox" data-bulk="region" style="width:auto; margin-right:4px;">Région</label>
+        <label style="text-transform:none; letter-spacing:0; margin-right:12px; cursor:pointer;"><input type="checkbox" data-bulk="departement" style="width:auto; margin-right:4px;">Département</label>
+        <button class="btn copper" id="lfSaveAll" type="button" style="margin-top:6px;">Remplacer pour tous les lieux listés</button>
+      </div>
+      <div style="margin-top:12px; padding-top:8px; border-top:1px solid var(--line, #8886); font-size:12px;">
+        <div style="margin-bottom:6px;"><b>Sauvegarde des corrections</b> (✏️ Corriger et 🧭 Compléter) pour les retrouver sur un autre appareil :</div>
+        <button class="btn reset" id="lfSync" type="button">☁️ Synchroniser avec Drive</button>
+        <button class="btn reset" id="lfExport" type="button">⬇ Exporter .json</button>
+        <button class="btn reset" id="lfImport" type="button">⬆ Importer .json</button>
+        <input type="file" id="lfImportFile" accept=".json,application/json" style="display:none">
+      </div>
       <datalist id="lfCommuneList"></datalist><datalist id="lfDeptList"></datalist><datalist id="lfRegionList"></datalist><datalist id="lfPaysList"></datalist>
     </div>
     <div class="modal-foot">
@@ -6244,7 +6262,7 @@ function lieuHierPersist(){ try{ localStorage.setItem("imago_lieu_hier", JSON.st
 function lieuHierRemember(str, lv){
   str = (str||"").trim(); if(!str) return;
   const old = lieuHierGet()[str]; if(old && old.manual) return;   // une correction manuelle n'est jamais écrasée
-  lieuHierGet()[str] = {commune:lv.commune||"", site:"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true, v:2};
+  lieuHierGet()[str] = {commune:lv.commune||"", site:"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true, v:2, t:Date.now()};
   lieuHierPersist();
 }
 /* --- Connaissances embarquées : pays (en français), départements et régions de France, provinces du Canada --- */
@@ -6450,7 +6468,7 @@ function lieuSelectionChanged(){ lieuSelTouched(); saveFilters(); renderLieuPane
 function lieuToggle(key, checked){
   State.filters.lieux = State.filters.lieux || [];
   lieuApplyToggle(State.filters.lieux, key, checked, lieuRecords());
-  if(checked && !key.startsWith("lieu:")) lieuLevelsStore(LIEU_ORDER.slice());   // montre les 4 niveaux : on y voit les cases pré-cochées
+  if(checked && !key.startsWith("lieu:")){ _lfFocusLevel = key.slice(0, key.indexOf(":")); lieuLevelsStore(LIEU_ORDER.slice()); }   // montre les 4 niveaux : on y voit les cases pré-cochées
   lieuSelectionChanged();
 }
 (function(){
@@ -6475,23 +6493,80 @@ function lieuToggle(key, checked){
 /* ===== Correction manuelle d'un lieu : commune (+ département, région) et pays forcé ===== */
 function lieuIsIncomplete(r){ return !r || !r.pays || !r.region || (lieuIsFrance(r.pays) && !r.departement); }
 function lfEl(id){ return document.getElementById(id); }
+/* Si des Pays / Régions / Départements / Communes sont cochés dans « Liste par Lieu » (panneau Recherches), la liste de correction
+   est limitée aux lieux correspondants (même logique ET entre niveaux / OU dans un niveau que le filtre). */
+function lfScope(){
+  const sel = State.filters.lieux || [], box = lfEl("lfRestrict");
+  return {has: sel.length > 0, on: sel.length > 0 && !!(box && box.checked), sel};
+}
 function lfRows(onlyIncomplete){
-  const rows = [], seen = new Set(), hier = lieuHierGet();
+  const rows = [], seen = new Set(), hier = lieuHierGet(), sc = lfScope(), g = sc.on ? lieuGroups(sc.sel) : null;
   for(const p of State.photos){
     if(p.corbeille) continue;
     const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
     const r = lieuLevels(raw) || {}, h = hier[raw];
+    if(g){ let ok = true; for(const L in g) if(!g[L].has(lieuValue(raw, r, L))){ ok = false; break; } if(!ok) continue; }
     rows.push({raw, r, manual:!!(h && h.manual), inc:lieuIsIncomplete(r)});
   }
   rows.sort((a,b)=> (b.inc - a.inc) || a.raw.localeCompare(b.raw, "fr"));
-  return onlyIncomplete ? rows.filter(x=>x.inc && !x.manual) : rows;
+  return (onlyIncomplete && !sc.on) ? rows.filter(x=>x.inc && !x.manual) : rows;
+}
+var _lfFocusLevel = "";   // dernier niveau (Pays / Région / Département) coché à la main dans le panneau Recherches
+function lfBulkLevels(){   // niveaux proposés au remplacement en bloc, pré-cochés : celui que vous avez coché, sinon le plus haut
+  const g = lieuGroups(State.filters.lieux || []), avail = ["pays","region","departement"].filter(L=>g[L]);
+  const def = avail.includes(_lfFocusLevel) ? _lfFocusLevel : avail[0];
+  return {avail, def};
+}
+function lfScopeUi(nRows){
+  const sc = lfScope(), box = lfEl("lfScope"), bulk = lfEl("lfBulk");
+  box.style.display = sc.has ? "" : "none";
+  if(sc.has) lfEl("lfScopeTxt").textContent = "Limiter aux lieux cochés dans Recherches — " + lieuSummaryText(sc.sel);
+  lfEl("lfOnly").disabled = sc.on;
+  const {avail, def} = lfBulkLevels(), show = sc.on && avail.length && nRows > 0;
+  bulk.style.display = show ? "" : "none";
+  if(show){
+    lfEl("lfBulkN").textContent = nRows;
+    bulk.querySelectorAll("input[data-bulk]").forEach(c=>{
+      const first = !bulk.dataset.init || bulk.dataset.init !== sc.sel.join("|");
+      c.disabled = !avail.includes(c.dataset.bulk);
+      if(c.disabled) c.checked = false; else if(first) c.checked = (c.dataset.bulk === def);
+    });
+    bulk.dataset.init = sc.sel.join("|");
+  }
+}
+/* Remplacement en bloc : pour chaque lieu listé, les champs choisis (Pays / Région / Département) prennent la valeur saisie ; le reste est conservé. */
+function lfSaveAll(){
+  const sc = lfScope(); if(!sc.on){ toast("Cochez d'abord un Pays / une Région / un Département dans Recherches.", 3500); return; }
+  const levels = [...lfEl("lfBulk").querySelectorAll("input[data-bulk]:checked")].map(c=>c.dataset.bulk);
+  if(!levels.length){ toast("Cochez le(s) champ(s) à remplacer.", 3000); return; }
+  const ids = {pays:"lfPays", region:"lfRegion", departement:"lfDept"}, nv = {};
+  for(const L of levels){ nv[L] = lfEl(ids[L]).value.trim(); if(!nv[L]){ toast("Saisissez la nouvelle valeur du champ « " + lieuLevelName(L) + " » ci-dessus.", 3500); lfEl(ids[L]).focus(); return; } }
+  const rows = lfRows(false); if(!rows.length) return;
+  const txt = levels.map(L=> lieuLevelName(L) + " → « " + nv[L] + " »").join(", ");
+  if(!confirm("Remplacer " + txt + " pour les " + rows.length + " lieu(x) listé(s) ?")) return;
+  const hier = lieuHierGet(), del = lieuDelGet(), old = {}, now = Date.now();
+  levels.forEach(L=> old[L] = new Set());
+  for(const row of rows){
+    const r = lieuLevels(row.raw) || {}, n = {commune:r.commune||"", site:r.site||"", departement:r.departement||"", region:r.region||"", pays:r.pays||""};
+    for(const L of levels){ old[L].add(n[L]); n[L] = nv[L]; }
+    hier[row.raw] = Object.assign(n, {auto:false, manual:true, v:2, t:now});
+    delete del[row.raw];
+  }
+  lieuDelPersist(); lieuHierPersist();
+  // la sélection du panneau Recherches suit : l'ancienne valeur est remplacée par la nouvelle
+  let fl = State.filters.lieux || [];
+  for(const L of levels){ fl = fl.filter(k=> !(k.startsWith(L+":") && old[L].has(k.slice(L.length+1)))); if(!fl.includes(L+":"+nv[L])) fl.push(L+":"+nv[L]); }
+  State.filters.lieux = fl; lieuSelectionChanged();
+  try{ lfBuildLists(); }catch(e){}
+  lfRender(); toast("✔ " + rows.length + " lieu(x) corrigé(s) : " + txt + ".", 3500);
 }
 function lfRender(selectRaw){
   const sel = lfEl("lfSelect"), only = lfEl("lfOnly").checked, rows = lfRows(only);
   sel.innerHTML = rows.map(x=>`<option value="${escapeHtml(x.raw)}">${x.manual ? "✔ " : x.inc ? "⚠ " : ""}${escapeHtml(x.raw)}  →  ${escapeHtml([x.r.pays||"?", x.r.region||"?", x.r.departement||"?", x.r.commune||"?"].join(" / "))}</option>`).join("");
   lfEl("lfCount").textContent = rows.length + " lieu(x)";
+  lfScopeUi(rows.length);
   if(rows.length){ sel.value = rows.some(x=>x.raw === selectRaw) ? selectRaw : rows[0].raw; lfLoad(sel.value); }
-  else{ ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).value = ""); lfEl("lfHint").textContent = only ? "Aucun lieu incomplet : tout est renseigné 🎉" : "Aucun lieu dans le catalogue."; }
+  else{ ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).value = ""); lfEl("lfHint").textContent = lfScope().on ? "Aucun lieu ne correspond aux cases cochées dans Recherches." : only ? "Aucun lieu incomplet : tout est renseigné 🎉" : "Aucun lieu dans le catalogue."; }
 }
 function lfLoad(raw){
   const r = lieuLevels(raw) || {}, h = lieuHierGet()[raw];
@@ -6527,7 +6602,8 @@ function lfSave(){
   if(!commune){ toast("Indiquez au moins la commune.", 3000); lfEl("lfCommune").focus(); return; }
   const prev = lieuLevels(raw) || {};
   const site = prev.site || (prev.commune && lieuKey(prev.commune) !== lieuKey(commune) ? prev.commune : "");   // l'ancien nom devient le « lieu précis »
-  lieuHierGet()[raw] = {commune, site, departement:v("lfDept"), region:v("lfRegion"), pays:v("lfPays"), auto:false, manual:true, v:2};
+  lieuHierGet()[raw] = {commune, site, departement:v("lfDept"), region:v("lfRegion"), pays:v("lfPays"), auto:false, manual:true, v:2, t:Date.now()};
+  { const d = lieuDelGet(); if(d[raw]){ delete d[raw]; lieuDelPersist(); } }
   lieuHierPersist(); lieuAfterManualChange();
   const idx = [...lfEl("lfSelect").options].findIndex(o=>o.value === raw), nextOpt = lfEl("lfSelect").options[idx+1];
   lfRender(nextOpt ? nextOpt.value : raw);
@@ -6536,7 +6612,9 @@ function lfSave(){
 function lieuAfterManualChange(){ try{ renderLieuPanel(); if(filtersActive()) afterFilterChange(false); }catch(e){} }
 (function(){
   if(!lfEl("lieuFix")) return;
-  lfEl("lieuFix").addEventListener("click", ()=>{ lfBuildLists(); lfRender(); openModal("modalLieuFix"); });
+  lfEl("lieuFix").addEventListener("click", ()=>{ lfBuildLists(); lfEl("lfRestrict").checked = true; lfEl("lfBulk").dataset.init = ""; lfRender(); openModal("modalLieuFix"); });
+  lfEl("lfRestrict").addEventListener("change", ()=> lfRender(lfEl("lfSelect").value));
+  lfEl("lfSaveAll").addEventListener("click", lfSaveAll);
   lfEl("lfSelect").addEventListener("change", ()=> lfLoad(lfEl("lfSelect").value));
   lfEl("lfOnly").addEventListener("change", ()=> lfRender(lfEl("lfSelect").value));
   ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).addEventListener("input", lfAuto));
@@ -6544,7 +6622,8 @@ function lieuAfterManualChange(){ try{ renderLieuPanel(); if(filtersActive()) af
   lfEl("lfReset").addEventListener("click", ()=>{
     const raw = lfEl("lfSelect").value, h = raw && lieuHierGet()[raw];
     if(!h || !h.manual){ toast("Aucune correction manuelle pour ce lieu.", 2500); return; }
-    delete lieuHierGet()[raw]; lieuHierPersist(); lieuAfterManualChange(); lfRender(raw); toast("Correction annulée.", 2000);
+    delete lieuHierGet()[raw]; { const d = lieuDelGet(); d[raw] = Date.now(); lieuDelPersist(); }
+    lieuHierPersist(); lieuAfterManualChange(); lfRender(raw); toast("Correction annulée.", 2000);
   });
 })();
 /* Complète Pays / Région / Département des lieux qui n'en ont pas (OpenStreetMap Nominatim, 1 requête par seconde, réponse mémorisée). */
@@ -6564,7 +6643,7 @@ async function lieuEnrich(btn){
       if(!res.ok) throw new Error("HTTP " + res.status);
       const data = await res.json(), a = data[0] && data[0].address;
       if(a){
-        hier[todo[i]] = {commune: pz.commune || a.village || a.town || a.city || "", site: pz.site || "", departement: a.county || a.state_district || pz.departement || "", region: a.state || a.region || pz.region || "", pays: a.country || pz.pays || "", auto:true, v:2};
+        hier[todo[i]] = {commune: pz.commune || a.village || a.town || a.city || "", site: pz.site || "", departement: a.county || a.state_district || pz.departement || "", region: a.state || a.region || pz.region || "", pays: a.country || pz.pays || "", auto:true, v:2, t:Date.now()};
         ok++;
       }else miss++;
     }catch(e){ stopped = true; console.warn("Compléter les lieux :", e); break; }
@@ -6575,6 +6654,93 @@ async function lieuEnrich(btn){
   renderLieuPanel(); if(filtersActive()) afterFilterChange(false);
   toast(stopped ? `Interrompu (réseau ou limite du service) : ${ok} lieu(x) complété(s).` : `🧭 ${ok} lieu(x) complété(s)` + (miss ? `, ${miss} introuvable(s) — touchez ✏️ Corriger pour les renseigner` : "") + ".", 6000);
 }
+
+/* ===== Sauvegarde / synchronisation des corrections de lieux entre appareils =====
+   Les corrections (✏️ Corriger = « manual », 🧭 Compléter = automatiques) vivent dans localStorage (imago_lieu_hier), donc propres à chaque appareil.
+   On les exporte en un petit fichier « imago_lieux.json » (dossier IMAGINES de Drive, ou fichier à la main) et on FUSIONNE à la lecture :
+   par lieu, une correction manuelle l'emporte sur une automatique, sinon la plus récente (horodatage t) l'emporte ; « Annuler ma correction » est propagé. */
+var LIEU_DRIVE_FILE = "imago_lieux.json";
+var _lieuDel = null;   // tombstones : lieux dont la correction manuelle a été annulée (raw → horodatage)
+function lieuDelGet(){ if(!_lieuDel){ try{ _lieuDel = JSON.parse(localStorage.getItem("imago_lieu_del") || "{}") || {}; }catch(e){ _lieuDel = {}; } } return _lieuDel; }
+function lieuDelPersist(){ try{ localStorage.setItem("imago_lieu_del", JSON.stringify(lieuDelGet())); }catch(e){} }
+function lieuSyncExport(){
+  return {app:"imago", type:"lieux", version:1, savedAt:new Date().toISOString(), entries:lieuHierGet(), deleted:lieuDelGet()};
+}
+function lieuSyncClean(e){
+  if(!e || typeof e !== "object") return null;
+  const s = x=> typeof x === "string" ? x : "";
+  return {commune:s(e.commune), site:s(e.site), departement:s(e.departement), region:s(e.region), pays:s(e.pays), auto:!!e.auto, manual:!!e.manual, v:2, t:(+e.t)||0};
+}
+/* Fusionne un fichier de corrections dans l'appareil ; renvoie le nombre de lieux modifiés ici. */
+function lieuSyncMerge(data){
+  if(!data || typeof data !== "object" || !data.entries || typeof data.entries !== "object") throw new Error("Ce fichier n'est pas une sauvegarde de lieux Imago.");
+  const loc = lieuHierGet(), del = lieuDelGet(), tOf = e=> (e && +e.t) || 0;
+  let changed = 0;
+  const remDel = (data.deleted && typeof data.deleted === "object") ? data.deleted : {};
+  for(const raw in remDel){
+    const td = +remDel[raw] || 0; if(!td) continue;
+    if(td > (del[raw] || 0)) del[raw] = td;
+    const e = loc[raw]; if(e && e.manual && td > tOf(e)){ delete loc[raw]; changed++; }
+  }
+  for(const raw in data.entries){
+    const e = lieuSyncClean(data.entries[raw]); if(!e || !raw.trim()) continue;
+    if(e.manual && del[raw] && del[raw] >= e.t) continue;       // correction annulée depuis
+    const cur = loc[raw];
+    const better = !cur || (e.manual !== !!cur.manual ? e.manual : e.t > tOf(cur));
+    if(better){ loc[raw] = e; changed++; if(e.manual && del[raw] && del[raw] < e.t) delete del[raw]; }
+  }
+  if(changed){ lieuDelPersist(); lieuHierPersist(); }
+  else lieuDelPersist();
+  return changed;
+}
+function lieuSyncRefreshUi(){ try{ lieuReset(); renderLieuPanel(); if(filtersActive()) afterFilterChange(false); if(lfEl("modalLieuFix") && lfEl("modalLieuFix").classList.contains("show")){ lfBuildLists(); lfRender(lfEl("lfSelect").value); } }catch(e){ console.warn(e); } }
+async function lieuxDriveSync(){
+  if(!State.drive.token) throw new Error("Connectez-vous d'abord à Drive (menu ☰ → Connecter à Drive).");
+  const folderId = await ensureImaginesFolder();
+  const q = encodeURIComponent(`name='${LIEU_DRIVE_FILE}' and '${folderId}' in parents and trashed=false`);
+  const list = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=10`)).json();
+  const files = list.files || []; let changed = 0;
+  for(const f of files){
+    try{ changed += lieuSyncMerge(await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).json()); }
+    catch(e){ if(/session Drive/.test(e.message)) throw e; console.warn("Lieux : fichier Drive illisible", f.id, e); }
+  }
+  const json = JSON.stringify(lieuSyncExport());
+  const boundary = "imago_boundary_" + Date.now(), existing = files[0] && files[0].id;
+  const meta = existing ? {name:LIEU_DRIVE_FILE, mimeType:"application/json"} : {name:LIEU_DRIVE_FILE, mimeType:"application/json", parents:[folderId]};
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${json}\r\n--${boundary}--`;
+  await driveApiFetch(existing ? `https://www.googleapis.com/upload/drive/v3/files/${existing}?uploadType=multipart` : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`,
+    {method: existing ? "PATCH" : "POST", headers:{"Content-Type": `multipart/related; boundary=${boundary}`}, body});
+  if(changed) lieuSyncRefreshUi();
+  return {changed, total:Object.keys(lieuHierGet()).length};
+}
+/* Appelé après chargement / sauvegarde du catalogue : sans bruit, sans jamais bloquer. */
+function lieuxDriveSyncQuiet(){
+  if(!State.drive.token) return;
+  lieuxDriveSync().then(r=>{ if(r.changed) toast("☁️ " + r.changed + " correction(s) de lieux récupérée(s) depuis Drive.", 3500); })
+    .catch(e=> console.warn("Synchro des lieux :", e));
+}
+async function lieuSyncClick(btn){
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "☁️ …";
+  try{ const r = await lieuxDriveSync(); toast("☁️ Lieux synchronisés avec Drive (" + r.total + " lieu(x))" + (r.changed ? " — " + r.changed + " récupéré(s) d'un autre appareil." : "."), 4500); }
+  catch(e){ toast(e.message, 5000); }
+  finally{ btn.disabled = false; btn.textContent = label; }
+}
+(function(){
+  if(!lfEl("lieuSync")) return;
+  lfEl("lieuSync").addEventListener("click", ()=> lieuSyncClick(lfEl("lieuSync")));
+  lfEl("lfSync").addEventListener("click", ()=> lieuSyncClick(lfEl("lfSync")));
+  lfEl("lfExport").addEventListener("click", ()=>{
+    const blob = new Blob([JSON.stringify(lieuSyncExport(), null, 1)], {type:"application/json"}), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = LIEU_DRIVE_FILE; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 5000); toast("Corrections de lieux exportées (" + LIEU_DRIVE_FILE + ").", 3000);
+  });
+  lfEl("lfImport").addEventListener("click", ()=> lfEl("lfImportFile").click());
+  lfEl("lfImportFile").addEventListener("change", async e=>{
+    const f = e.target.files && e.target.files[0]; e.target.value = ""; if(!f) return;
+    try{ const n = lieuSyncMerge(JSON.parse(await f.text())); lieuSyncRefreshUi(); toast("⬆ " + n + " lieu(x) importé(s) ou mis à jour.", 3500); }
+    catch(err){ toast(err.message || "Fichier illisible.", 4000); }
+  });
+})();
 
 function populateFilterOptions(){
   fillSelect("fAuteur", uniqueAuteurValues(), State.filters.auteur);
@@ -19777,6 +19943,7 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
           localStorage.setItem("imago_drive_file_id", x.id);
           setDriveBtnState("btnDriveLoad","lblDriveLoad", true, "Chargé");
           markCsvClean();
+          lieuxDriveSyncQuiet();   // récupère les corrections de lieux faites sur d'autres appareils
           close();
           // Les images référencées sont cherchées dans le dossier de ce CSV : récupérées à la demande, et les
           // GALLERY_INITIAL_BATCH premières présentes sur Drive sont téléchargées en arrière-plan.
@@ -19863,6 +20030,7 @@ async function saveCsvToDrive(targetFolderId){
     localStorage.setItem("imago_drive_file_id", data.id);
   }
   markCsvClean();
+  lieuxDriveSyncQuiet();   // les corrections de lieux voyagent avec le catalogue
   return data;
 }
 /* ---------------------------------------------------------------
