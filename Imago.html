@@ -365,7 +365,7 @@ body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; 
 .lieu-levels label, .lieu-choices label{display:flex; align-items:center; gap:5px; text-transform:none; letter-spacing:0; font-size:13px; color:var(--ink); margin:0; cursor:pointer;}
 .lieu-levels input, .lieu-choices input{width:auto; padding:0; margin:0;}
 #lieuFind{margin-bottom:6px;}
-.lieu-choices{max-height:190px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg-panel-2); padding:4px 8px; font-size:13px;}
+.lieu-choices{max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg-panel-2); padding:4px 8px; font-size:13px;}
 .lieu-choices .lh{font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--copper-hi); margin:6px 0 2px;}
 .lieu-choices label{padding:3px 0;}
 .lieu-choices .n{margin-left:auto; color:var(--ink-dim); font-size:11px; padding-left:6px;}
@@ -1350,7 +1350,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnTour" title="Parcours automatique : zoom, puis chaque zone de la page tour à tour (temps de lecture réglable, « top » pour passer à la suite)">▶ Parcours</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v11 lieux</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v12 lieux</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -1420,7 +1420,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
     <div class="search-field" id="lieuField">
       <label>Liste par Lieu</label>
       <select id="fLieu" style="display:none"><option value="">— Tous —</option></select>
-      <div class="lieu-levels" id="lieuLevels" title="Niveau(x) de lieu à afficher dans la liste ci-dessous (aucune case cochée = lieux complets, tels que saisis)">
+      <div class="lieu-levels" id="lieuLevels" title="Niveau(x) de lieu affichés dans la liste ci-dessous. Cocher un lieu pré-coche automatiquement les lieux liés (Pays, Région, Département, Commune) et réduit les listes ; aucune case cochée ici = lieux complets, tels que saisis">
         <label><input type="checkbox" data-level="pays"> Pays</label>
         <label><input type="checkbox" data-level="region"> Région</label>
         <label><input type="checkbox" data-level="departement"> Département</label>
@@ -6202,9 +6202,11 @@ function uniqueAuteurValues(){
 /* ===== Liste par Lieu « intelligente » : Pays / Région / Département / Commune =====
    Le champ lieu d'une image est un texte libre, en général « Commune, Région, Pays » (format Google Photos) ou simplement « Commune ».
    On en déduit les 4 niveaux (et le Département quand il est connu : lieux géocodés par GPS, ou bouton « 🧭 Compléter »).
-   On coche les niveaux à afficher, puis les lieux voulus (plusieurs possibles) : les images/vidéos de l'un OU l'autre sont affichées. */
+   Cocher un lieu pré-coche ceux qui lui sont liés (Pays → ses Régions, Départements, Communes ; Commune → son Département, sa Région, son Pays…)
+   et réduit les listes aux seules valeurs compatibles. Filtre = ET entre niveaux, OU à l'intérieur d'un niveau. */
+var LIEU_ORDER = ["pays","region","departement","commune"];
 var LIEU_LEVELS = [["pays","Pays"],["region","Région"],["departement","Département"],["commune","Commune"]];
-var _lieuHier = null, _lieuCache = null;
+var _lieuHier = null, _lieuCache = null, _lieuGV = 0, _lieuGC = null;
 function lieuHierGet(){
   if(_lieuHier === null){ try{ _lieuHier = JSON.parse(localStorage.getItem("imago_lieu_hier") || "{}") || {}; }catch(e){ _lieuHier = {}; } }
   return _lieuHier;
@@ -6230,83 +6232,127 @@ function lieuLevels(lieu){
   }
   _lieuCache.set(lieu, r); return r;
 }
-function lieuMatchesSelection(p, sel){
-  const raw = (p.lieu||"").trim(), r = lieuLevels(raw) || {commune:"",departement:"",region:"",pays:""};
-  return sel.some(k=>{
-    const i = k.indexOf(":"), L = k.slice(0,i), v = k.slice(i+1);
-    return L === "lieu" ? raw === v : (r[L]||"") === v;
-  });
+function lieuValue(raw, r, L){ return L === "lieu" ? raw : ((r && r[L]) || ""); }
+function lieuSelTouched(){ _lieuGV++; _lieuGC = null; }
+function lieuGroups(sel){
+  if(_lieuGC && _lieuGC.arr === sel && _lieuGC.n === sel.length && _lieuGC.v === _lieuGV) return _lieuGC.g;
+  const g = {};
+  for(const k of sel){ const i = k.indexOf(":"), L = k.slice(0,i); (g[L] = g[L] || new Set()).add(k.slice(i+1)); }
+  _lieuGC = {arr:sel, n:sel.length, v:_lieuGV, g}; return g;
 }
-function lieuKeyLabel(k){
-  const i = k.indexOf(":"), L = k.slice(0,i), v = k.slice(i+1);
-  const name = L === "lieu" ? "Lieu" : ((LIEU_LEVELS.find(x=>x[0]===L)||[L,L])[1]);
-  return name + " : " + (v || "non renseigné");
+function lieuMatchesSelection(p, sel){
+  const g = lieuGroups(sel), raw = (p.lieu||"").trim(), r = lieuLevels(raw);
+  for(const L in g) if(!g[L].has(lieuValue(raw, r, L))) return false;
+  return true;
+}
+function lieuRecords(){
+  const m = new Map();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw) continue;
+    const e = m.get(raw); if(e) e.n++; else m.set(raw, {raw, r:lieuLevels(raw), n:1});
+  }
+  return [...m.values()];
+}
+function lieuLevelName(L){ return L === "lieu" ? "Lieu" : ((LIEU_LEVELS.find(x=>x[0]===L)||[L,L])[1]); }
+function lieuKeyLabel(k){ const i = k.indexOf(":"); return lieuLevelName(k.slice(0,i)) + " : " + (k.slice(i+1) || "non renseigné"); }
+function lieuByLevel(sel){
+  const by = {}; for(const k of sel){ const i = k.indexOf(":"); (by[k.slice(0,i)] = by[k.slice(0,i)] || []).push(k.slice(i+1)); } return by;
+}
+function lieuSummaryText(sel){
+  const by = lieuByLevel(sel);
+  return [...LIEU_ORDER, "lieu"].filter(L=>by[L]).map(L=> lieuLevelName(L) + " : " + (by[L].length <= 3 ? by[L].map(v=>v||"non renseigné").join(", ") : by[L].length + " valeurs")).join(" ; ");
+}
+/* Cocher / décocher une valeur, avec cascade (fonction pure sur la liste `sel`, testable sans l'écran) */
+function lieuApplyToggle(sel, key, checked, recs){
+  const add = k=>{ if(!sel.includes(k)) sel.push(k); };
+  const del = k=>{ const i = sel.indexOf(k); if(i >= 0) sel.splice(i,1); };
+  const i0 = key.indexOf(":"), L = key.slice(0,i0), v = key.slice(i0+1);
+  if(L === "lieu"){ if(checked) add(key); else del(key); return; }
+  const related = recs.filter(rec=> (rec.r ? rec.r[L] || "" : "") === v);
+  if(checked){
+    add(key);
+    for(const M of LIEU_ORDER) if(M !== L) for(const rec of related) add(M + ":" + ((rec.r && rec.r[M]) || ""));   // ancêtres ET descendants
+  }else{
+    del(key);
+    const idx = LIEU_ORDER.indexOf(L), finer = LIEU_ORDER.slice(idx+1);
+    const stillL = new Set(sel.filter(k=>k.startsWith(L+":")).map(k=>k.slice(L.length+1)));
+    const keep = {}; finer.forEach(M=> keep[M] = new Set());
+    for(const rec of recs) if(stillL.has((rec.r && rec.r[L]) || "")) finer.forEach(M=> keep[M].add((rec.r && rec.r[M]) || ""));
+    for(const M of finer) for(const rec of related){ const val = (rec.r && rec.r[M]) || ""; if(!keep[M].has(val)) del(M + ":" + val); }   // on retire aussi ce qui en dépendait
+  }
 }
 function lieuLevelsOn(){
-  try{ const a = JSON.parse(localStorage.getItem("imago_lieu_levels") || "null"); if(Array.isArray(a)) return a.filter(x=>LIEU_LEVELS.some(l=>l[0]===x)); }catch(e){}
-  return ["commune"];
+  try{ const a = JSON.parse(localStorage.getItem("imago_lieu_levels2") || "null"); if(Array.isArray(a)) return a.filter(x=>LIEU_ORDER.includes(x)); }catch(e){}
+  return LIEU_ORDER.slice();
 }
+function lieuLevelsStore(arr){ try{ localStorage.setItem("imago_lieu_levels2", JSON.stringify(arr)); }catch(e){} }
 function lieuNorm(t){ return (t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase(); }
 function renderLieuChips(){
   const box = document.getElementById("lieuChips"), sum = document.getElementById("lieuSummary"); if(!box) return;
-  const sel = State.filters.lieux || [];
-  box.innerHTML = sel.map(k=>`<span class="lieu-chip">${escapeHtml(lieuKeyLabel(k))}<button type="button" data-key="${escapeHtml(k)}" title="Retirer">✕</button></span>`).join("");
+  const sel = State.filters.lieux || [], by = lieuByLevel(sel); let html = "";
+  for(const L of [...LIEU_ORDER, "lieu"]){
+    const vals = by[L]; if(!vals) continue;
+    if(vals.length <= 3) vals.forEach(v=>{ html += `<span class="lieu-chip">${escapeHtml(lieuKeyLabel(L+":"+v))}<button type="button" data-key="${escapeHtml(L+":"+v)}" title="Retirer">✕</button></span>`; });
+    else html += `<span class="lieu-chip">${escapeHtml(lieuLevelName(L))} ×${vals.length}<button type="button" data-level="${L}" title="Retirer ce niveau">✕</button></span>`;
+  }
+  box.innerHTML = html;
   if(sum) sum.textContent = sel.length ? `${activePhotos().length} fichier(s) affiché(s) pour cette sélection` : "";
 }
 function renderLieuPanel(){
   const box = document.getElementById("lieuChoices"); if(!box) return;
   const on = lieuLevelsOn(), use = on.length ? on : ["lieu"];
   document.querySelectorAll("#lieuLevels input").forEach(c=>{ c.checked = on.includes(c.dataset.level); });
-  const sel = new Set(State.filters.lieux || []);
-  const cnt = {}, ctx = {}; use.forEach(L=>{ cnt[L] = new Map(); ctx[L] = new Map(); });
-  for(const p of State.photos){
-    if(p.corbeille) continue;
-    const raw = (p.lieu||"").trim(), r = lieuLevels(raw) || {commune:"",departement:"",region:"",pays:""};
-    for(const L of use){
-      const v = L === "lieu" ? raw : (r[L]||"");
-      cnt[L].set(v, (cnt[L].get(v)||0) + 1);
-      if(!ctx[L].has(v)) ctx[L].set(v, L==="commune" ? (r.departement||r.region||r.pays) : L==="departement" ? (r.region||r.pays) : L==="region" ? r.pays : "");
-    }
-  }
+  const sel = State.filters.lieux || [], g = lieuGroups(sel), selSet = new Set(sel), recs = lieuRecords();
   const q = lieuNorm((document.getElementById("lieuFind")||{}).value).trim();
   let html = "";
   for(const L of use){
-    const name = L === "lieu" ? "Lieux" : LIEU_LEVELS.find(x=>x[0]===L)[1];
-    let vals = [...cnt[L].keys()].sort((a,b)=> a==="" ? 1 : b==="" ? -1 : a.localeCompare(b,"fr"));
+    const cnt = new Map(), ctx = new Map();
+    for(const rec of recs){
+      let ok = true;
+      for(const X in g){ if(X !== L && !g[X].has(lieuValue(rec.raw, rec.r, X))){ ok = false; break; } }   // liste réduite aux valeurs compatibles avec les AUTRES niveaux cochés
+      if(!ok) continue;
+      const v = lieuValue(rec.raw, rec.r, L), r = rec.r || {};
+      cnt.set(v, (cnt.get(v)||0) + rec.n);
+      if(!ctx.has(v)) ctx.set(v, L==="commune" ? (r.departement||r.region||r.pays) : L==="departement" ? (r.region||r.pays) : L==="region" ? r.pays : "");
+    }
+    if(g[L]) for(const v of g[L]) if(!cnt.has(v)) cnt.set(v, 0);   // une valeur cochée reste visible pour pouvoir être décochée
+    let vals = [...cnt.keys()].sort((a,b)=> a==="" ? 1 : b==="" ? -1 : a.localeCompare(b,"fr"));
     if(q) vals = vals.filter(v=> lieuNorm(v).includes(q));
     if(!vals.length) continue;
-    if(use.length > 1) html += `<div class="lh">${name}</div>`;
+    if(use.length > 1) html += `<div class="lh">${L==="lieu"?"Lieux":lieuLevelName(L)} (${vals.length})</div>`;
     for(const v of vals){
-      const key = L + ":" + v;
-      const c = ctx[L].get(v);
-      html += `<label><input type="checkbox" data-key="${escapeHtml(key)}"${sel.has(key)?" checked":""}> <span class="${v===""?"none":""}">${v===""?"— non renseigné —":escapeHtml(v)}</span>${c?` <span class="ctx">(${escapeHtml(c)})</span>`:""}<span class="n">${cnt[L].get(v)}</span></label>`;
+      const key = L + ":" + v, c = ctx.get(v);
+      html += `<label><input type="checkbox" data-key="${escapeHtml(key)}"${selSet.has(key)?" checked":""}> <span class="${v===""?"none":""}">${v===""?"— non renseigné —":escapeHtml(v)}</span>${c?` <span class="ctx">(${escapeHtml(c)})</span>`:""}<span class="n">${cnt.get(v)}</span></label>`;
     }
   }
-  box.innerHTML = html || '<span class="none">Aucun lieu' + (q ? " pour cette recherche" : " dans le catalogue") + '.</span>';
+  box.innerHTML = html || '<span class="none">Aucun lieu' + (q ? " pour cette recherche" : " compatible") + '.</span>';
   renderLieuChips();
 }
-function lieuSelectionChanged(){ saveFilters(); renderLieuChips(); afterFilterChange(false); }
+function lieuSelectionChanged(){ lieuSelTouched(); saveFilters(); renderLieuPanel(); afterFilterChange(false); }
+function lieuToggle(key, checked){
+  State.filters.lieux = State.filters.lieux || [];
+  lieuApplyToggle(State.filters.lieux, key, checked, lieuRecords());
+  if(checked && !key.startsWith("lieu:")) lieuLevelsStore(LIEU_ORDER.slice());   // montre les 4 niveaux : on y voit les cases pré-cochées
+  lieuSelectionChanged();
+}
 (function(){
   const box = document.getElementById("lieuChoices"); if(!box) return;
   box.addEventListener("change", e=>{
     const k = e.target && e.target.dataset && e.target.dataset.key; if(!k) return;
-    const sel = State.filters.lieux = State.filters.lieux || [];
-    const i = sel.indexOf(k);
-    if(e.target.checked && i < 0) sel.push(k); else if(!e.target.checked && i >= 0) sel.splice(i,1);
-    e.target.blur(); lieuSelectionChanged();
+    e.target.blur(); lieuToggle(k, e.target.checked);
   });
   document.getElementById("lieuChips").addEventListener("click", e=>{
-    const k = e.target && e.target.dataset && e.target.dataset.key; if(!k) return;
-    State.filters.lieux = (State.filters.lieux||[]).filter(x=>x!==k);
-    renderLieuPanel(); lieuSelectionChanged();
+    const d = e.target && e.target.dataset; if(!d) return;
+    if(d.key) lieuToggle(d.key, false);
+    else if(d.level){ State.filters.lieux = (State.filters.lieux||[]).filter(k=>!k.startsWith(d.level+":")); lieuSelectionChanged(); }
   });
   document.getElementById("lieuLevels").addEventListener("change", e=>{
-    const on = [...document.querySelectorAll("#lieuLevels input:checked")].map(c=>c.dataset.level);
-    try{ localStorage.setItem("imago_lieu_levels", JSON.stringify(on)); }catch(_){}
+    lieuLevelsStore([...document.querySelectorAll("#lieuLevels input:checked")].map(c=>c.dataset.level));
     e.target.blur(); renderLieuPanel();
   });
   document.getElementById("lieuFind").addEventListener("input", renderLieuPanel);
-  document.getElementById("lieuClear").addEventListener("click", ()=>{ State.filters.lieux = []; renderLieuPanel(); lieuSelectionChanged(); });
+  document.getElementById("lieuClear").addEventListener("click", ()=>{ State.filters.lieux = []; lieuSelectionChanged(); });
   document.getElementById("lieuEnrich").addEventListener("click", ()=> lieuEnrich(document.getElementById("lieuEnrich")));
 })();
 /* Complète Pays / Région / Département des lieux qui n'en ont pas (OpenStreetMap Nominatim, 1 requête par seconde, réponse mémorisée). */
@@ -18066,7 +18112,7 @@ function describeActiveFilters(){
   if(f.auteur) parts.push(`Auteur = ${f.auteur}`);
   if(f.personnage) parts.push(`Personnage = ${f.personnage}`);
   if(f.lieu) parts.push(`Lieu = ${f.lieu}`);
-  if(f.lieux && f.lieux.length) parts.push(`Lieu(x) = ${f.lieux.map(lieuKeyLabel).join(" ou ")}`);
+  if(f.lieux && f.lieux.length) parts.push(`Lieu(x) = ${lieuSummaryText(f.lieux)}`);
   if(f.favori === "oui") parts.push("Favori = Oui");
   if(f.favori === "non") parts.push("Favori = Non");
   if(f.type) parts.push(`Type = ${f.type}`);
