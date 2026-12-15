@@ -374,8 +374,10 @@ body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; 
 .lieu-chips{display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;}
 .lieu-chip{display:inline-flex; align-items:center; gap:4px; padding:2px 4px 2px 8px; border-radius:12px; background:var(--copper); color:#1a1208; font-size:11px; font-weight:600;}
 .lieu-chip button{border:0; background:transparent; color:#1a1208; cursor:pointer; font-size:13px; line-height:1; padding:0 3px;}
-.lieu-actions{display:flex; gap:6px; margin-top:6px;}
-.lieu-actions .btn{flex:1; padding:6px 8px; font-size:12px;}
+.lieu-actions{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;}
+.lieu-actions .btn{flex:1 1 90px; padding:6px 8px; font-size:12px;}
+#modalLieuFix{z-index:1300;}
+#lfSelect{width:100%; padding:6px; border-radius:var(--radius); background:var(--bg-panel-2); border:1px solid var(--line); color:var(--ink); font-size:13px;}
 .sidebar-actions{display:flex; flex-direction:column; gap:8px; margin-top:18px;}
 /* ---------- rotation libre (curseur -60°..60°) ---------- */
 .free-rotate-panel{margin-top:2px;}
@@ -1350,7 +1352,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnTour" title="Parcours automatique : zoom, puis chaque zone de la page tour à tour (temps de lecture réglable, « top » pour passer à la suite)">▶ Parcours</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v13 lieux</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v14 lieux</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -1431,6 +1433,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <div class="lieu-chips" id="lieuChips"></div>
       <div class="lieu-actions">
         <button type="button" class="btn reset" id="lieuClear">Tout décocher</button>
+        <button type="button" class="btn reset" id="lieuFix" title="Choisir vous-même la commune, le département, la région et le pays d'un lieu (introuvable ou mal reconnu)">✏️ Corriger</button>
         <button type="button" class="btn reset" id="lieuEnrich" title="Cherche sur internet (OpenStreetMap) le Pays, la Région et le Département des lieux qui n'ont pas ces informations — 1 requête par seconde, résultat mémorisé">🧭 Compléter</button>
       </div>
       <div class="result-count" id="lieuSummary"></div>
@@ -1460,6 +1463,32 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn reset" id="btnResetFilters">Réinitialiser les filtres</button>
     </div>
   </aside>
+</div>
+
+<!-- ============== MODAL: CORRIGER LES LIEUX (commune / département / région / pays) ============== -->
+<div class="modal-overlay" id="modalLieuFix">
+  <div class="modal wide">
+    <div class="modal-head"><h2>Corriger les lieux</h2><button class="modal-close" data-close="modalLieuFix">×</button></div>
+    <div class="modal-body">
+      <p class="drive-note" style="margin-bottom:10px;">Choisissez un lieu, indiquez sa <b>commune</b> et, si vous le souhaitez, son département, sa région et son pays (laissez vide ce que vous ne connaissez pas). Ce qui manque est déduit tant que possible ; ce que vous saisissez est prioritaire et n'est jamais écrasé par « 🧭 Compléter ».</p>
+      <div class="field-row">
+        <label for="lfSelect">Lieu à corriger <span id="lfCount" style="text-transform:none; letter-spacing:0; margin-left:8px;"></span></label>
+        <label style="text-transform:none; letter-spacing:0; font-size:12px; margin-bottom:6px; cursor:pointer;"><input type="checkbox" id="lfOnly" checked style="width:auto; margin-right:5px;">Seulement les lieux incomplets (⚠) — décochez pour revoir aussi ceux déjà corrigés (✔)</label>
+        <select id="lfSelect" size="7"></select>
+      </div>
+      <div class="field-row"><label for="lfCommune">Commune</label><input type="text" id="lfCommune" list="lfCommuneList" autocomplete="off"></div>
+      <div class="field-row"><label for="lfDept">Département (facultatif)</label><input type="text" id="lfDept" list="lfDeptList" autocomplete="off"></div>
+      <div class="field-row"><label for="lfRegion">Région (facultatif)</label><input type="text" id="lfRegion" list="lfRegionList" autocomplete="off"></div>
+      <div class="field-row"><label for="lfPays">Pays</label><input type="text" id="lfPays" list="lfPaysList" autocomplete="off"></div>
+      <p class="drive-note" id="lfHint" style="margin:0;"></p>
+      <datalist id="lfCommuneList"></datalist><datalist id="lfDeptList"></datalist><datalist id="lfRegionList"></datalist><datalist id="lfPaysList"></datalist>
+    </div>
+    <div class="modal-foot">
+      <button class="btn reset" id="lfReset" title="Supprime votre correction pour ce lieu (retour à la déduction automatique)">Annuler ma correction</button>
+      <button class="btn reset" data-close="modalLieuFix">Fermer</button>
+      <button class="btn copper" id="lfSave">Enregistrer et passer au suivant</button>
+    </div>
+  </div>
 </div>
 
 <!-- ============== MODAL: CHOIX DES CATALOGUES CSV (HOF, étape 1) ============== -->
@@ -6214,6 +6243,7 @@ function lieuHierGet(){
 function lieuHierPersist(){ try{ localStorage.setItem("imago_lieu_hier", JSON.stringify(lieuHierGet())); }catch(e){} lieuReset(); }
 function lieuHierRemember(str, lv){
   str = (str||"").trim(); if(!str) return;
+  const old = lieuHierGet()[str]; if(old && old.manual) return;   // une correction manuelle n'est jamais écrasée
   lieuHierGet()[str] = {commune:lv.commune||"", site:"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true, v:2};
   lieuHierPersist();
 }
@@ -6224,6 +6254,24 @@ var LIEU_DEPTS = new Set(("Ain,Aisne,Allier,Alpes-de-Haute-Provence,Hautes-Alpes
 var LIEU_REGIONS_FR = new Set(("Auvergne-Rhone-Alpes,Bourgogne-Franche-Comte,Bretagne,Centre-Val de Loire,Corse,Grand Est,Hauts-de-France,Ile-de-France,Normandie,Nouvelle-Aquitaine,Occitanie,Pays de la Loire,Provence-Alpes-Cote d'Azur,PACA,Alsace,Aquitaine,Auvergne,Basse-Normandie,Haute-Normandie,Bourgogne,Franche-Comte,Champagne-Ardenne,Lorraine,Languedoc-Roussillon,Midi-Pyrenees,Limousin,Nord-Pas-de-Calais,Picardie,Poitou-Charentes,Rhone-Alpes,Guadeloupe,Martinique,Guyane,La Reunion,Reunion,Mayotte").split(",").map(lieuKey));
 var LIEU_REGIONS_CA = new Set(("Quebec,Ontario,Colombie-Britannique,Alberta,Manitoba,Saskatchewan,Nouvelle-Ecosse,Nouveau-Brunswick,Terre-Neuve-et-Labrador,Ile-du-Prince-Edouard,Yukon,Nunavut,Territoires du Nord-Ouest").split(",").map(lieuKey));
 var LIEU_ABBR = {PAC:"France", PACA:"France", QC:"Canada", ON:"Canada", BC:"Canada", AB:"Canada", MB:"Canada", SK:"Canada", NS:"Canada", NB:"Canada", NL:"Canada", PE:"Canada", PEI:"Canada", YT:"Canada", NU:"Canada", NT:"Canada"};
+var LIEU_REGION_DEPTS = {
+  "Auvergne-Rhône-Alpes":["Ain","Allier","Ardèche","Cantal","Drôme","Isère","Loire","Haute-Loire","Puy-de-Dôme","Rhône","Savoie","Haute-Savoie"],
+  "Bourgogne-Franche-Comté":["Côte-d'Or","Doubs","Jura","Nièvre","Haute-Saône","Saône-et-Loire","Yonne","Territoire de Belfort"],
+  "Bretagne":["Côtes-d'Armor","Finistère","Ille-et-Vilaine","Morbihan"],
+  "Centre-Val de Loire":["Cher","Eure-et-Loir","Indre","Indre-et-Loire","Loir-et-Cher","Loiret"],
+  "Corse":["Corse-du-Sud","Haute-Corse"],
+  "Grand Est":["Ardennes","Aube","Marne","Haute-Marne","Meurthe-et-Moselle","Meuse","Moselle","Bas-Rhin","Haut-Rhin","Vosges"],
+  "Hauts-de-France":["Aisne","Nord","Oise","Pas-de-Calais","Somme"],
+  "Île-de-France":["Paris","Seine-et-Marne","Yvelines","Essonne","Hauts-de-Seine","Seine-Saint-Denis","Val-de-Marne","Val-d'Oise"],
+  "Normandie":["Calvados","Eure","Manche","Orne","Seine-Maritime"],
+  "Nouvelle-Aquitaine":["Charente","Charente-Maritime","Corrèze","Creuse","Dordogne","Gironde","Landes","Lot-et-Garonne","Pyrénées-Atlantiques","Deux-Sèvres","Vienne","Haute-Vienne"],
+  "Occitanie":["Ariège","Aude","Aveyron","Gard","Haute-Garonne","Gers","Hérault","Lot","Lozère","Hautes-Pyrénées","Pyrénées-Orientales","Tarn","Tarn-et-Garonne"],
+  "Pays de la Loire":["Loire-Atlantique","Maine-et-Loire","Mayenne","Sarthe","Vendée"],
+  "Provence-Alpes-Côte d'Azur":["Alpes-de-Haute-Provence","Hautes-Alpes","Alpes-Maritimes","Bouches-du-Rhône","Var","Vaucluse"]
+};
+var LIEU_DEPT_REGION = new Map();
+Object.keys(LIEU_REGION_DEPTS).forEach(reg=> LIEU_REGION_DEPTS[reg].forEach(d=> LIEU_DEPT_REGION.set(lieuKey(d), reg)));
+var LIEU_PAYS_SUGGEST = ["France","Allemagne","Italie","Espagne","Portugal","Belgique","Pays-Bas","Luxembourg","Suisse","Autriche","Royaume-Uni","Irlande","Islande","Norvège","Suède","Finlande","Danemark","Pologne","République tchèque","Slovaquie","Hongrie","Roumanie","Bulgarie","Grèce","Croatie","Slovénie","Serbie","Monaco","Andorre","Malte","Chypre","Turquie","Russie","Ukraine","Canada","États-Unis","Mexique","Cuba","Colombie","Pérou","Brésil","Argentine","Chili","Maroc","Algérie","Tunisie","Égypte","Sénégal","Côte d'Ivoire","Cameroun","Madagascar","Maurice","Afrique du Sud","Kenya","Tanzanie","Israël","Liban","Jordanie","Émirats arabes unis","Inde","Chine","Japon","Corée du Sud","Thaïlande","Vietnam","Cambodge","Indonésie","Malaisie","Singapour","Australie","Nouvelle-Zélande","Nouvelle-Calédonie","Polynésie française"];
 function lieuIsFrance(pays){ return lieuKey(pays) === "france"; }
 function lieuIsCanada(pays){ return lieuKey(pays) === "canada"; }
 /* Découpe un texte de lieu en niveaux. Un « pays » n'est retenu que s'il existe réellement ; sinon l'élément est une commune
@@ -6257,7 +6305,7 @@ function lieuParse(raw){
 /* Niveaux « de base » d'un texte de lieu : géocodage mémorisé (v2) sinon découpage ; un ancien enregistrement (sans v) ne sert qu'à combler les trous. */
 function lieuBase(raw){
   const h = lieuHierGet()[raw];
-  if(h && h.v === 2) return {commune:h.commune||"", departement:h.departement||"", region:h.region||"", pays:h.pays||"", site:h.site||""};
+  if(h && h.v === 2) return {commune:h.commune||"", departement:h.departement||"", region:h.region||"", pays:h.pays||"", site:h.site||"", manual:!!h.manual};
   const r = lieuParse(raw);
   if(h) ["departement","region"].forEach(L=>{ if(!r[L] && h[L]) r[L] = h[L]; });
   if(h && !r.pays && h.pays && LIEU_PAYS.has(lieuKey(h.pays))) r.pays = h.pays;
@@ -6276,13 +6324,29 @@ function lieuIndex(){
   return (_lieuIdx = idx);
 }
 function lieuReset(){ _lieuCache = null; _lieuIdx = null; }
+/* Complète Région (depuis le département) puis Pays (depuis département / région connus). */
+function lieuDeduce(r){
+  if(r.departement && !r.region){ const g = LIEU_DEPT_REGION.get(lieuKey(r.departement)); if(g) r.region = g; }
+  if(!r.pays){
+    if(r.departement && LIEU_DEPTS.has(lieuKey(r.departement))) r.pays = "France";
+    else if(r.region){
+      const k = lieuKey(r.region);
+      if(LIEU_REGIONS_FR.has(k)) r.pays = "France"; else if(LIEU_REGIONS_CA.has(k)) r.pays = "Canada"; else if(LIEU_ABBR[r.region]) r.pays = LIEU_ABBR[r.region];
+    }
+  }
+  return r;
+}
 /* Niveaux d'un lieu : de base, puis les niveaux manquants sont déduits de la COMMUNE (mêmes valeurs sur les autres lieux de cette commune). */
 function lieuLevels(lieu){
   lieu = (lieu||"").trim(); if(!lieu) return null;
   if(!_lieuCache) _lieuCache = new Map();
   if(_lieuCache.has(lieu)) return _lieuCache.get(lieu);
-  const r = lieuBase(lieu), e = lieuIndex().get(lieuKey(r.commune));
-  if(e) ["departement","region","pays"].forEach(L=>{ if(!r[L] && e[L].size === 1) r[L] = [...e[L]][0]; });
+  const r = lieuBase(lieu);
+  if(!r.manual){   // une correction manuelle est respectée telle quelle (y compris les niveaux laissés vides)
+    const e = lieuIndex().get(lieuKey(r.commune));
+    if(e) ["departement","region","pays"].forEach(L=>{ if(!r[L] && e[L].size === 1) r[L] = [...e[L]][0]; });
+    lieuDeduce(r);
+  }
   _lieuCache.set(lieu, r); return r;
 }
 function lieuValue(raw, r, L){ return L === "lieu" ? raw : ((r && r[L]) || ""); }
@@ -6408,6 +6472,81 @@ function lieuToggle(key, checked){
   document.getElementById("lieuClear").addEventListener("click", ()=>{ State.filters.lieux = []; lieuSelectionChanged(); });
   document.getElementById("lieuEnrich").addEventListener("click", ()=> lieuEnrich(document.getElementById("lieuEnrich")));
 })();
+/* ===== Correction manuelle d'un lieu : commune (+ département, région) et pays forcé ===== */
+function lieuIsIncomplete(r){ return !r || !r.pays || !r.region || (lieuIsFrance(r.pays) && !r.departement); }
+function lfEl(id){ return document.getElementById(id); }
+function lfRows(onlyIncomplete){
+  const rows = [], seen = new Set(), hier = lieuHierGet();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
+    const r = lieuLevels(raw) || {}, h = hier[raw];
+    rows.push({raw, r, manual:!!(h && h.manual), inc:lieuIsIncomplete(r)});
+  }
+  rows.sort((a,b)=> (b.inc - a.inc) || a.raw.localeCompare(b.raw, "fr"));
+  return onlyIncomplete ? rows.filter(x=>x.inc && !x.manual) : rows;
+}
+function lfRender(selectRaw){
+  const sel = lfEl("lfSelect"), only = lfEl("lfOnly").checked, rows = lfRows(only);
+  sel.innerHTML = rows.map(x=>`<option value="${escapeHtml(x.raw)}">${x.manual ? "✔ " : x.inc ? "⚠ " : ""}${escapeHtml(x.raw)}  →  ${escapeHtml([x.r.pays||"?", x.r.region||"?", x.r.departement||"?", x.r.commune||"?"].join(" / "))}</option>`).join("");
+  lfEl("lfCount").textContent = rows.length + " lieu(x)";
+  if(rows.length){ sel.value = rows.some(x=>x.raw === selectRaw) ? selectRaw : rows[0].raw; lfLoad(sel.value); }
+  else{ ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).value = ""); lfEl("lfHint").textContent = only ? "Aucun lieu incomplet : tout est renseigné 🎉" : "Aucun lieu dans le catalogue."; }
+}
+function lfLoad(raw){
+  const r = lieuLevels(raw) || {}, h = lieuHierGet()[raw];
+  lfEl("lfCommune").value = r.commune || ""; lfEl("lfDept").value = r.departement || ""; lfEl("lfRegion").value = r.region || ""; lfEl("lfPays").value = r.pays || "";
+  lfEl("lfHint").textContent = (r.site ? "Lieu précis : « " + r.site + " ». " : "") + (h && h.manual ? "Correction manuelle enregistrée." : "Valeurs actuelles (déduites) — modifiez ce qui est faux.");
+}
+function lfBuildLists(){
+  const communes = new Set(), depts = new Set(), regions = new Set(), pays = new Set(LIEU_PAYS_SUGGEST);
+  Object.keys(LIEU_REGION_DEPTS).forEach(rg=>{ regions.add(rg); LIEU_REGION_DEPTS[rg].forEach(d=>depts.add(d)); });
+  ["Québec","Ontario","Colombie-Britannique","Alberta","Manitoba","Nouvelle-Écosse","Nouveau-Brunswick"].forEach(x=>regions.add(x));
+  for(const rec of lieuRecords()){ const r = rec.r || {}; if(r.commune) communes.add(r.commune); if(r.departement) depts.add(r.departement); if(r.region) regions.add(r.region); if(r.pays) pays.add(r.pays); }
+  const fill = (id,set)=>{ lfEl(id).innerHTML = [...set].sort((a,b)=>a.localeCompare(b,"fr")).map(v=>`<option value="${escapeHtml(v)}">`).join(""); };
+  fill("lfCommuneList",communes); fill("lfDeptList",depts); fill("lfRegionList",regions); fill("lfPaysList",pays);
+}
+/* Saisie : ce qui est vide est déduit (commune connue ailleurs → ses niveaux ; département → région ; région/département → pays) */
+function lfAuto(){
+  const v = id=> lfEl(id).value.trim(), r = {commune:v("lfCommune"), departement:v("lfDept"), region:v("lfRegion"), pays:v("lfPays")}, filled = [];
+  const e = lieuIndex().get(lieuKey(r.commune));
+  if(e) ["departement","region","pays"].forEach(L=>{ if(!r[L] && e[L].size === 1){ r[L] = [...e[L]][0]; filled.push(L); } });
+  const before = {...r}; lieuDeduce(r);
+  ["region","pays"].forEach(L=>{ if(r[L] && !before[L]) filled.push(L); });
+  const ids = {departement:"lfDept", region:"lfRegion", pays:"lfPays"};
+  ["departement","region","pays"].forEach(L=>{ if(r[L] && !v(ids[L])) lfEl(ids[L]).value = r[L]; });
+  const names = {departement:"département", region:"région", pays:"pays"};
+  const pz = v("lfPays");
+  lfEl("lfHint").textContent = (filled.length ? "Déduit : " + [...new Set(filled)].map(L=>names[L]).join(", ") + ". " : "")
+    + (pz && !LIEU_PAYS.has(lieuKey(pz)) ? "⚠ « " + pz + " » n'est pas dans ma liste de pays : il sera enregistré tel quel." : "");
+}
+function lfSave(){
+  const raw = lfEl("lfSelect").value; if(!raw){ toast("Choisissez d'abord un lieu.", 2500); return; }
+  lfAuto();
+  const v = id=> lfEl(id).value.trim(), commune = v("lfCommune");
+  if(!commune){ toast("Indiquez au moins la commune.", 3000); lfEl("lfCommune").focus(); return; }
+  const prev = lieuLevels(raw) || {};
+  const site = prev.site || (prev.commune && lieuKey(prev.commune) !== lieuKey(commune) ? prev.commune : "");   // l'ancien nom devient le « lieu précis »
+  lieuHierGet()[raw] = {commune, site, departement:v("lfDept"), region:v("lfRegion"), pays:v("lfPays"), auto:false, manual:true, v:2};
+  lieuHierPersist(); lieuAfterManualChange();
+  const idx = [...lfEl("lfSelect").options].findIndex(o=>o.value === raw), nextOpt = lfEl("lfSelect").options[idx+1];
+  lfRender(nextOpt ? nextOpt.value : raw);
+  toast("✔ « " + raw + " » corrigé.", 2000);
+}
+function lieuAfterManualChange(){ try{ renderLieuPanel(); if(filtersActive()) afterFilterChange(false); }catch(e){} }
+(function(){
+  if(!lfEl("lieuFix")) return;
+  lfEl("lieuFix").addEventListener("click", ()=>{ lfBuildLists(); lfRender(); openModal("modalLieuFix"); });
+  lfEl("lfSelect").addEventListener("change", ()=> lfLoad(lfEl("lfSelect").value));
+  lfEl("lfOnly").addEventListener("change", ()=> lfRender(lfEl("lfSelect").value));
+  ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).addEventListener("input", lfAuto));
+  lfEl("lfSave").addEventListener("click", lfSave);
+  lfEl("lfReset").addEventListener("click", ()=>{
+    const raw = lfEl("lfSelect").value, h = raw && lieuHierGet()[raw];
+    if(!h || !h.manual){ toast("Aucune correction manuelle pour ce lieu.", 2500); return; }
+    delete lieuHierGet()[raw]; lieuHierPersist(); lieuAfterManualChange(); lfRender(raw); toast("Correction annulée.", 2000);
+  });
+})();
 /* Complète Pays / Région / Département des lieux qui n'en ont pas (OpenStreetMap Nominatim, 1 requête par seconde, réponse mémorisée). */
 async function lieuEnrich(btn){
   const hier = lieuHierGet();
@@ -6418,6 +6557,7 @@ async function lieuEnrich(btn){
   let ok = 0, miss = 0, stopped = false;
   for(let i = 0; i < todo.length; i++){
     btn.textContent = "🧭 " + (i+1) + "/" + todo.length + "…";
+    if(hier[todo[i]] && hier[todo[i]].manual) continue;
     try{
       const pz = lieuParse(todo[i]), qs = [pz.commune, pz.region, pz.pays].filter(Boolean).join(", ") || todo[i];   // on cherche la COMMUNE (pas le lieu-dit)
       const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&accept-language=fr&q=" + encodeURIComponent(qs));
@@ -6433,7 +6573,7 @@ async function lieuEnrich(btn){
   }
   lieuHierPersist(); btn.disabled = false; btn.textContent = label;
   renderLieuPanel(); if(filtersActive()) afterFilterChange(false);
-  toast(stopped ? `Interrompu (réseau ou limite du service) : ${ok} lieu(x) complété(s).` : `🧭 ${ok} lieu(x) complété(s)` + (miss ? `, ${miss} introuvable(s)` : "") + ".", 4500);
+  toast(stopped ? `Interrompu (réseau ou limite du service) : ${ok} lieu(x) complété(s).` : `🧭 ${ok} lieu(x) complété(s)` + (miss ? `, ${miss} introuvable(s) — touchez ✏️ Corriger pour les renseigner` : "") + ".", 6000);
 }
 
 function populateFilterOptions(){
