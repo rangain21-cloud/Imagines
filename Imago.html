@@ -361,6 +361,23 @@ body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; 
   width:100%; padding:7px 8px; border-radius:var(--radius);
   background:var(--bg-panel-2); border:1px solid var(--line); color:var(--ink); font-size:13px;
 }
+.lieu-levels{display:flex; flex-wrap:wrap; gap:4px 12px; margin-bottom:6px;}
+.lieu-levels label, .lieu-choices label{display:flex; align-items:center; gap:5px; text-transform:none; letter-spacing:0; font-size:13px; color:var(--ink); margin:0; cursor:pointer;}
+.lieu-levels input, .lieu-choices input{width:auto; padding:0; margin:0;}
+#lieuFind{margin-bottom:6px;}
+.lieu-choices{max-height:260px; overflow:auto; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg-panel-2); padding:4px 8px; font-size:13px;}
+.lieu-choices .lh{font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--copper-hi); margin:6px 0 2px;}
+.lieu-choices label{padding:3px 0;}
+.lieu-choices .n{margin-left:auto; color:var(--ink-dim); font-size:11px; padding-left:6px;}
+.lieu-choices .ctx{color:var(--ink-dim); font-size:11px;}
+.lieu-choices .none{color:var(--ink-dim); font-style:italic;}
+.lieu-chips{display:flex; flex-wrap:wrap; gap:4px; margin-top:6px;}
+.lieu-chip{display:inline-flex; align-items:center; gap:4px; padding:2px 4px 2px 8px; border-radius:12px; background:var(--copper); color:#1a1208; font-size:11px; font-weight:600;}
+.lieu-chip button{border:0; background:transparent; color:#1a1208; cursor:pointer; font-size:13px; line-height:1; padding:0 3px;}
+.lieu-actions{display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;}
+.lieu-actions .btn{flex:1 1 90px; padding:6px 8px; font-size:12px;}
+#modalLieuFix{z-index:1300;}
+#lfSelect{width:100%; padding:6px; border-radius:var(--radius); background:var(--bg-panel-2); border:1px solid var(--line); color:var(--ink); font-size:13px;}
 .sidebar-actions{display:flex; flex-direction:column; gap:8px; margin-top:18px;}
 /* ---------- rotation libre (curseur -60°..60°) ---------- */
 .free-rotate-panel{margin-top:2px;}
@@ -1273,6 +1290,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
 
   <details class="pave" id="pvSauvegarde"><summary>Sauvegarde des travaux</summary>
     <button class="btn copper" id="btnExportCsv">Sauver les MàJ du catalogue</button>
+    <button class="btn" id="btnExportRecent" title="Pour les photos dont les métadonnées (Caméra, Lieu, Map, Date cliché, Auteur, Personnage, Titre, Notation) ont été modifiées il y a moins de 31 jours : écrit l'EXIF dans le JPEG, puis copie ces photos dans un dossier de votre choix (ou dans un .zip si l'écriture directe est impossible). Cumule « Reporter Caméra/Lieu/Map dans l'EXIF » et « Sauver les métadonnées de toutes les photos », limité aux MàJ récentes.">🗓️ Sauver les métadonnées des 30 dernières MàJ</button>
     <button class="btn" id="btnWriteExifBatch" title="Utile après une modification faite directement dans le fichier .csv (Excel…) : la modale « Modifier » n'écrit les métadonnées que photo par photo.">🖊️ Reporter Caméra/Lieu/Map dans l'EXIF</button>
     <button class="btn" id="btnExportAllPhotos" title="Écrit chaque photo du catalogue (métadonnées à jour) dans un dossier de votre choix, ou dans un .zip si l'écriture directe est impossible.">📤 Sauver les métadonnées de toutes les photos</button>
   </details>
@@ -1317,6 +1335,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       </select></div>
     <div class="search-field"><label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="noZoomChk" style="width:auto; margin-top:2px;"> Ne pas zoomer l'affichage (ignore l'échelle des préréglages)</label></div>
     <button class="btn" id="layoutRescueBtn" type="button" style="width:100%;" title="Remet l'affichage à 100 % avec la barre du haut en icônes seules">↺ Retrouver IMAGO en entier</button>
+    <button class="btn" id="btnSlowLog" type="button" style="width:100%; margin-top:6px;" title="Liste ce qui a été anormalement long (import, Drive, lecture du catalogue, interface figée…), avec la date et la durée">⏱️ Journal des lenteurs (0)</button>
   </details>
 </nav>
 
@@ -1335,7 +1354,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn" id="btnReadMode" title="Mode lecture : partition en plein écran, sans barres ni boutons, écran toujours allumé">📖 Lecture</button>
       <button class="btn" id="btnTour" title="Parcours automatique : zoom, puis chaque zone de la page tour à tour (temps de lecture réglable, « top » pour passer à la suite)">▶ Parcours</button>
       <button class="btn" id="btnVoiceNav" title="Commande vocale mains libres : suivant / précédent (changer d'image), bas / haut / gauche / droite (se déplacer dans l'image), zoom / dézoom">🎤 Voix</button>
-      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v10 parcours</span>
+      <span id="imagoVer" style="font-size:10px;color:var(--ink-dim);align-self:center;">v14 lieux</span>
       <div class="zoom-controls">
         <button id="zoomOut" title="Diminuer">–</button>
         <input type="range" id="zoomRange" class="zoom-range" min="30" max="800" value="100">
@@ -1402,9 +1421,25 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <label for="fPersonnage">Liste par Personnage</label>
       <select id="fPersonnage"><option value="">— Tous —</option></select>
     </div>
-    <div class="search-field">
-      <label for="fLieu">Liste par Lieu</label>
-      <select id="fLieu"><option value="">— Tous —</option></select>
+    <div class="search-field" id="lieuField">
+      <label>Liste par Lieu</label>
+      <select id="fLieu" style="display:none"><option value="">— Tous —</option></select>
+      <div class="lieu-levels" id="lieuLevels" title="Niveau(x) de lieu affichés dans la liste ci-dessous. Cocher un lieu pré-coche automatiquement les lieux liés (Pays, Région, Département, Commune) et réduit les listes ; aucune case cochée ici = lieux complets, tels que saisis">
+        <label><input type="checkbox" data-level="pays"> Pays</label>
+        <label><input type="checkbox" data-level="region"> Région</label>
+        <label><input type="checkbox" data-level="departement"> Département</label>
+        <label><input type="checkbox" data-level="commune"> Commune</label>
+      </div>
+      <input type="text" id="lieuFind" placeholder="chercher un lieu…" autocomplete="off">
+      <div class="lieu-choices" id="lieuChoices"></div>
+      <div class="lieu-chips" id="lieuChips"></div>
+      <div class="lieu-actions">
+        <button type="button" class="btn reset" id="lieuClear">Tout décocher</button>
+        <button type="button" class="btn reset" id="lieuFix" title="Choisir vous-même la commune, le département, la région et le pays d'un lieu (introuvable ou mal reconnu)">✏️ Corriger</button>
+        <button type="button" class="btn reset" id="lieuSync" title="Sauvegarde vos corrections de lieux (✏️ Corriger, 🧭 Compléter) dans un fichier imago_lieux.json sur Drive et récupère celles faites sur vos autres appareils">☁️ Sync lieux</button>
+        <button type="button" class="btn reset" id="lieuEnrich" title="Cherche sur internet (OpenStreetMap) le Pays, la Région et le Département des lieux qui n'ont pas ces informations — 1 requête par seconde, résultat mémorisé">🧭 Compléter</button>
+      </div>
+      <div class="result-count" id="lieuSummary"></div>
     </div>
     <div class="search-field">
       <label for="fFavori">Favori (O/N)</label>
@@ -1431,6 +1466,49 @@ details.pave .btn{width:100%; margin-bottom:8px;}
       <button class="btn reset" id="btnResetFilters">Réinitialiser les filtres</button>
     </div>
   </aside>
+</div>
+
+<!-- ============== MODAL: CORRIGER LES LIEUX (commune / département / région / pays) ============== -->
+<div class="modal-overlay" id="modalLieuFix">
+  <div class="modal wide">
+    <div class="modal-head"><h2>Corriger les lieux <small style="font-weight:400; opacity:.6; font-size:11px;">(v. synchro Drive 15/12)</small></h2><button class="modal-close" data-close="modalLieuFix">×</button></div>
+    <div class="modal-body">
+      <p class="drive-note" style="margin-bottom:10px;">Choisissez un lieu, indiquez sa <b>commune</b> et, si vous le souhaitez, son département, sa région et son pays (laissez vide ce que vous ne connaissez pas). Ce qui manque est déduit tant que possible ; ce que vous saisissez est prioritaire et n'est jamais écrasé par « 🧭 Compléter ».</p>
+      <div class="field-row">
+        <label for="lfSelect">Lieu à corriger <span id="lfCount" style="text-transform:none; letter-spacing:0; margin-left:8px;"></span></label>
+        <label style="text-transform:none; letter-spacing:0; font-size:12px; margin-bottom:6px; cursor:pointer;"><input type="checkbox" id="lfOnly" checked style="width:auto; margin-right:5px;">Seulement les lieux incomplets (⚠) — décochez pour revoir aussi ceux déjà corrigés (✔)</label>
+        <div id="lfScope" style="display:none; margin:0 0 8px; padding:7px 9px; border:1px solid var(--line, #8886); border-radius:8px; font-size:12px;">
+          <label style="text-transform:none; letter-spacing:0; cursor:pointer; margin:0;"><input type="checkbox" id="lfRestrict" checked style="width:auto; margin-right:5px;"><span id="lfScopeTxt"></span></label>
+        </div>
+        <select id="lfSelect" size="7"></select>
+      </div>
+      <div class="field-row"><label for="lfCommune">Commune</label><input type="text" id="lfCommune" list="lfCommuneList" autocomplete="off"></div>
+      <div class="field-row"><label for="lfDept">Département (facultatif)</label><input type="text" id="lfDept" list="lfDeptList" autocomplete="off"></div>
+      <div class="field-row"><label for="lfRegion">Région (facultatif)</label><input type="text" id="lfRegion" list="lfRegionList" autocomplete="off"></div>
+      <div class="field-row"><label for="lfPays">Pays</label><input type="text" id="lfPays" list="lfPaysList" autocomplete="off"></div>
+      <p class="drive-note" id="lfHint" style="margin:0;"></p>
+      <div id="lfBulk" style="display:none; margin-top:10px; padding:8px 10px; border:1px dashed var(--line, #8886); border-radius:8px; font-size:12px;">
+        <div style="margin-bottom:6px;"><b>Remplacer en bloc</b> pour tous les lieux de la liste (<span id="lfBulkN">0</span>) — champs à remplacer par les valeurs saisies ci-dessus :</div>
+        <label style="text-transform:none; letter-spacing:0; margin-right:12px; cursor:pointer;"><input type="checkbox" data-bulk="pays" style="width:auto; margin-right:4px;">Pays</label>
+        <label style="text-transform:none; letter-spacing:0; margin-right:12px; cursor:pointer;"><input type="checkbox" data-bulk="region" style="width:auto; margin-right:4px;">Région</label>
+        <label style="text-transform:none; letter-spacing:0; margin-right:12px; cursor:pointer;"><input type="checkbox" data-bulk="departement" style="width:auto; margin-right:4px;">Département</label>
+        <button class="btn copper" id="lfSaveAll" type="button" style="margin-top:6px;">Remplacer pour tous les lieux listés</button>
+      </div>
+      <div style="margin-top:12px; padding-top:8px; border-top:1px solid var(--line, #8886); font-size:12px;">
+        <div style="margin-bottom:6px;"><b>Sauvegarde des corrections</b> (✏️ Corriger et 🧭 Compléter) pour les retrouver sur un autre appareil :</div>
+        <button class="btn reset" id="lfSync" type="button">☁️ Synchroniser avec Drive</button>
+        <button class="btn reset" id="lfExport" type="button">⬇ Exporter .json</button>
+        <button class="btn reset" id="lfImport" type="button">⬆ Importer .json</button>
+        <input type="file" id="lfImportFile" accept=".json,application/json" style="display:none">
+      </div>
+      <datalist id="lfCommuneList"></datalist><datalist id="lfDeptList"></datalist><datalist id="lfRegionList"></datalist><datalist id="lfPaysList"></datalist>
+    </div>
+    <div class="modal-foot">
+      <button class="btn reset" id="lfReset" title="Supprime votre correction pour ce lieu (retour à la déduction automatique)">Annuler ma correction</button>
+      <button class="btn reset" data-close="modalLieuFix">Fermer</button>
+      <button class="btn copper" id="lfSave">Enregistrer et passer au suivant</button>
+    </div>
+  </div>
 </div>
 
 <!-- ============== MODAL: CHOIX DES CATALOGUES CSV (HOF, étape 1) ============== -->
@@ -5116,6 +5194,7 @@ function photoMatchesFilters(p){
   if(f.type && fileTypeOf(p) !== f.type) return false;
   if(f.personnage && !personnageTokens(p.personnage).includes(f.personnage)) return false;
   if(f.lieu && p.lieu !== f.lieu) return false;
+  if(f.lieux && f.lieux.length && !lieuMatchesSelection(p, f.lieux)) return false;
   if(f.favori === "oui" && !p.favori) return false;
   if(f.favori === "non" && p.favori) return false;
   if(f.titre){
@@ -5135,7 +5214,7 @@ function photoMatchesFilters(p){
   }
   return true;
 }
-function filtersActive(){ const f = State.filters; return !!(f.auteur || f.personnage || f.lieu || f.favori || f.type || f.titre || f.tout); }
+function filtersActive(){ const f = State.filters; return !!(f.auteur || f.personnage || f.lieu || (f.lieux && f.lieux.length) || f.favori || f.type || f.titre || f.tout); }
 function activePhotos(){
   return State.photos.filter(photoMatchesFilters).sort((a,b)=>{
     // Tri par nom de fichier (ordre naturel/alphabétique) quand le bouton
@@ -6168,11 +6247,570 @@ function uniqueAuteurValues(){
   State.photos.filter(p=>!p.corbeille).forEach(p=>{ if(p.auteur) set.add(p.auteur); });
   return [...set].sort((a,b)=>a.localeCompare(b, "fr"));
 }
+
+/* ===== Liste par Lieu « intelligente » : Pays / Région / Département / Commune =====
+   Le champ lieu d'une image est un texte libre, en général « Commune, Région, Pays » (format Google Photos) ou simplement « Commune ».
+   On en déduit les 4 niveaux (et le Département quand il est connu : lieux géocodés par GPS, ou bouton « 🧭 Compléter »).
+   Cocher un lieu pré-coche ceux qui lui sont liés (Pays → ses Régions, Départements, Communes ; Commune → son Département, sa Région, son Pays…)
+   et réduit les listes aux seules valeurs compatibles. Filtre = ET entre niveaux, OU à l'intérieur d'un niveau. */
+var LIEU_ORDER = ["pays","region","departement","commune"];
+var LIEU_LEVELS = [["pays","Pays"],["region","Région"],["departement","Département"],["commune","Commune"]];
+var _lieuHier = null, _lieuCache = null, _lieuCache2 = null, _lieuIdx = null, _lieuGV = 0, _lieuGC = null;
+function lieuHierGet(){
+  if(_lieuHier === null){ try{ _lieuHier = JSON.parse(localStorage.getItem("imago_lieu_hier") || "{}") || {}; }catch(e){ _lieuHier = {}; } }
+  return _lieuHier;
+}
+function lieuHierPersist(){ try{ localStorage.setItem("imago_lieu_hier", JSON.stringify(lieuHierGet())); }catch(e){} lieuReset(); }
+function lieuHierRemember(str, lv){
+  str = (str||"").trim(); if(!str) return;
+  const old = lieuHierGet()[str]; if(old && old.manual) return;   // une correction manuelle n'est jamais écrasée
+  lieuHierGet()[str] = {commune:lv.commune||"", site:"", departement:lv.departement||"", region:lv.region||"", pays:lv.pays||"", auto:true, v:2, t:Date.now()};
+  lieuHierPersist();
+}
+/* --- Connaissances embarquées : pays (en français), départements et régions de France, provinces du Canada --- */
+function lieuKey(t){ return (t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[’`´]/g,"'").replace(/[\s\-–_.]+/g," ").trim(); }
+var LIEU_PAYS = new Set(("France,Allemagne,Italie,Espagne,Portugal,Belgique,Pays-Bas,Hollande,Luxembourg,Suisse,Autriche,Royaume-Uni,Grande-Bretagne,Angleterre,Ecosse,Pays de Galles,Irlande du Nord,Irlande,Islande,Norvege,Suede,Finlande,Danemark,Pologne,Republique tcheque,Tchequie,Slovaquie,Hongrie,Roumanie,Bulgarie,Grece,Chypre,Malte,Croatie,Slovenie,Serbie,Bosnie-Herzegovine,Montenegro,Macedoine du Nord,Albanie,Kosovo,Moldavie,Ukraine,Bielorussie,Russie,Estonie,Lettonie,Lituanie,Turquie,Georgie,Armenie,Azerbaidjan,Kazakhstan,Ouzbekistan,Turkmenistan,Kirghizistan,Tadjikistan,Monaco,Andorre,Liechtenstein,Saint-Marin,Vatican,Canada,Etats-Unis,Etats-Unis d'Amerique,USA,US,Mexique,Guatemala,Belize,Honduras,Salvador,Nicaragua,Costa Rica,Panama,Cuba,Haiti,Republique dominicaine,Jamaique,Bahamas,Barbade,Trinite-et-Tobago,Colombie,Venezuela,Guyana,Suriname,Bresil,Equateur,Perou,Bolivie,Paraguay,Uruguay,Argentine,Chili,Maroc,Algerie,Tunisie,Libye,Egypte,Mauritanie,Mali,Niger,Tchad,Soudan,Soudan du Sud,Senegal,Gambie,Guinee,Guinee-Bissau,Sierra Leone,Liberia,Cote d'Ivoire,Burkina Faso,Ghana,Togo,Benin,Nigeria,Cameroun,Gabon,Congo,Republique du Congo,Republique democratique du Congo,Centrafrique,Republique centrafricaine,Guinee equatoriale,Ethiopie,Erythree,Djibouti,Somalie,Kenya,Ouganda,Rwanda,Burundi,Tanzanie,Mozambique,Zambie,Zimbabwe,Malawi,Angola,Namibie,Botswana,Afrique du Sud,Lesotho,Eswatini,Madagascar,Maurice,Seychelles,Comores,Cap-Vert,Sao Tome-et-Principe,Israel,Palestine,Liban,Syrie,Jordanie,Irak,Iran,Arabie saoudite,Yemen,Oman,Emirats arabes unis,Qatar,Bahrein,Koweit,Afghanistan,Pakistan,Inde,Nepal,Bhoutan,Bangladesh,Sri Lanka,Maldives,Chine,Mongolie,Japon,Coree du Sud,Coree du Nord,Taiwan,Hong Kong,Macao,Vietnam,Viet Nam,Laos,Cambodge,Thailande,Birmanie,Myanmar,Malaisie,Singapour,Indonesie,Brunei,Philippines,Timor oriental,Australie,Nouvelle-Zelande,Papouasie-Nouvelle-Guinee,Fidji,Samoa,Tonga,Vanuatu,Nouvelle-Caledonie,Polynesie francaise,Germany,Italy,Spain,Switzerland,Belgium,Netherlands,United Kingdom,UK,United States,Greece,Morocco,Tunisia,Japan,China,India,Brazil,Mexico,Norway,Sweden,Denmark,Austria,Ireland,Poland,Turkey,Egypt,Thailand").split(",").map(lieuKey));
+var LIEU_DEPTS = new Set(("Ain,Aisne,Allier,Alpes-de-Haute-Provence,Hautes-Alpes,Alpes-Maritimes,Ardeche,Ardennes,Ariege,Aube,Aude,Aveyron,Bouches-du-Rhone,Calvados,Cantal,Charente,Charente-Maritime,Cher,Correze,Corse-du-Sud,Haute-Corse,Cote-d'Or,Cotes-d'Armor,Creuse,Dordogne,Doubs,Drome,Eure,Eure-et-Loir,Finistere,Gard,Haute-Garonne,Gers,Gironde,Herault,Ille-et-Vilaine,Indre,Indre-et-Loire,Isere,Jura,Landes,Loir-et-Cher,Loire,Haute-Loire,Loire-Atlantique,Loiret,Lot,Lot-et-Garonne,Lozere,Maine-et-Loire,Manche,Marne,Haute-Marne,Mayenne,Meurthe-et-Moselle,Meuse,Morbihan,Moselle,Nievre,Nord,Oise,Orne,Pas-de-Calais,Puy-de-Dome,Pyrenees-Atlantiques,Hautes-Pyrenees,Pyrenees-Orientales,Bas-Rhin,Haut-Rhin,Rhone,Haute-Saone,Saone-et-Loire,Sarthe,Savoie,Haute-Savoie,Paris,Seine-Maritime,Seine-et-Marne,Yvelines,Deux-Sevres,Somme,Tarn,Tarn-et-Garonne,Var,Vaucluse,Vendee,Vienne,Haute-Vienne,Vosges,Yonne,Territoire de Belfort,Essonne,Hauts-de-Seine,Seine-Saint-Denis,Val-de-Marne,Val-d'Oise").split(",").map(lieuKey));
+var LIEU_REGIONS_FR = new Set(("Auvergne-Rhone-Alpes,Bourgogne-Franche-Comte,Bretagne,Centre-Val de Loire,Corse,Grand Est,Hauts-de-France,Ile-de-France,Normandie,Nouvelle-Aquitaine,Occitanie,Pays de la Loire,Provence-Alpes-Cote d'Azur,PACA,Alsace,Aquitaine,Auvergne,Basse-Normandie,Haute-Normandie,Bourgogne,Franche-Comte,Champagne-Ardenne,Lorraine,Languedoc-Roussillon,Midi-Pyrenees,Limousin,Nord-Pas-de-Calais,Picardie,Poitou-Charentes,Rhone-Alpes,Guadeloupe,Martinique,Guyane,La Reunion,Reunion,Mayotte").split(",").map(lieuKey));
+var LIEU_REGIONS_CA = new Set(("Quebec,Ontario,Colombie-Britannique,Alberta,Manitoba,Saskatchewan,Nouvelle-Ecosse,Nouveau-Brunswick,Terre-Neuve-et-Labrador,Ile-du-Prince-Edouard,Yukon,Nunavut,Territoires du Nord-Ouest").split(",").map(lieuKey));
+var LIEU_ABBR = {PAC:"France", PACA:"France", QC:"Canada", ON:"Canada", BC:"Canada", AB:"Canada", MB:"Canada", SK:"Canada", NS:"Canada", NB:"Canada", NL:"Canada", PE:"Canada", PEI:"Canada", YT:"Canada", NU:"Canada", NT:"Canada"};
+var LIEU_REGION_DEPTS = {
+  "Auvergne-Rhône-Alpes":["Ain","Allier","Ardèche","Cantal","Drôme","Isère","Loire","Haute-Loire","Puy-de-Dôme","Rhône","Savoie","Haute-Savoie"],
+  "Bourgogne-Franche-Comté":["Côte-d'Or","Doubs","Jura","Nièvre","Haute-Saône","Saône-et-Loire","Yonne","Territoire de Belfort"],
+  "Bretagne":["Côtes-d'Armor","Finistère","Ille-et-Vilaine","Morbihan"],
+  "Centre-Val de Loire":["Cher","Eure-et-Loir","Indre","Indre-et-Loire","Loir-et-Cher","Loiret"],
+  "Corse":["Corse-du-Sud","Haute-Corse"],
+  "Grand Est":["Ardennes","Aube","Marne","Haute-Marne","Meurthe-et-Moselle","Meuse","Moselle","Bas-Rhin","Haut-Rhin","Vosges"],
+  "Hauts-de-France":["Aisne","Nord","Oise","Pas-de-Calais","Somme"],
+  "Île-de-France":["Paris","Seine-et-Marne","Yvelines","Essonne","Hauts-de-Seine","Seine-Saint-Denis","Val-de-Marne","Val-d'Oise"],
+  "Normandie":["Calvados","Eure","Manche","Orne","Seine-Maritime"],
+  "Nouvelle-Aquitaine":["Charente","Charente-Maritime","Corrèze","Creuse","Dordogne","Gironde","Landes","Lot-et-Garonne","Pyrénées-Atlantiques","Deux-Sèvres","Vienne","Haute-Vienne"],
+  "Occitanie":["Ariège","Aude","Aveyron","Gard","Haute-Garonne","Gers","Hérault","Lot","Lozère","Hautes-Pyrénées","Pyrénées-Orientales","Tarn","Tarn-et-Garonne"],
+  "Pays de la Loire":["Loire-Atlantique","Maine-et-Loire","Mayenne","Sarthe","Vendée"],
+  "Provence-Alpes-Côte d'Azur":["Alpes-de-Haute-Provence","Hautes-Alpes","Alpes-Maritimes","Bouches-du-Rhône","Var","Vaucluse"]
+};
+var LIEU_DEPT_REGION = new Map();
+Object.keys(LIEU_REGION_DEPTS).forEach(reg=> LIEU_REGION_DEPTS[reg].forEach(d=> LIEU_DEPT_REGION.set(lieuKey(d), reg)));
+var LIEU_PAYS_SUGGEST = ["France","Allemagne","Italie","Espagne","Portugal","Belgique","Pays-Bas","Luxembourg","Suisse","Autriche","Royaume-Uni","Irlande","Islande","Norvège","Suède","Finlande","Danemark","Pologne","République tchèque","Slovaquie","Hongrie","Roumanie","Bulgarie","Grèce","Croatie","Slovénie","Serbie","Monaco","Andorre","Malte","Chypre","Turquie","Russie","Ukraine","Canada","États-Unis","Mexique","Cuba","Colombie","Pérou","Brésil","Argentine","Chili","Maroc","Algérie","Tunisie","Égypte","Sénégal","Côte d'Ivoire","Cameroun","Madagascar","Maurice","Afrique du Sud","Kenya","Tanzanie","Israël","Liban","Jordanie","Émirats arabes unis","Inde","Chine","Japon","Corée du Sud","Thaïlande","Vietnam","Cambodge","Indonésie","Malaisie","Singapour","Australie","Nouvelle-Zélande","Nouvelle-Calédonie","Polynésie française"];
+function lieuIsFrance(pays){ return lieuKey(pays) === "france"; }
+function lieuIsCanada(pays){ return lieuKey(pays) === "canada"; }
+/* Découpe un texte de lieu en niveaux. Un « pays » n'est retenu que s'il existe réellement ; sinon l'élément est une commune
+   (ex. « Le Petit Travers, Carnon » : site = Le Petit Travers, commune = Carnon) dont on déduira Département / Région / Pays. */
+function lieuParse(raw){
+  raw = (raw||"").trim();
+  const r = {commune:"", departement:"", region:"", pays:"", site:""};
+  const parts = raw.split(",").map(x=>x.trim()).filter(Boolean);
+  if(!parts.length) return r;
+  const used = parts.map(()=>false);
+  for(let i = parts.length-1; i >= 0; i--) if(LIEU_PAYS.has(lieuKey(parts[i]))){ r.pays = parts[i]; used[i] = true; break; }
+  const frOk = !r.pays || lieuIsFrance(r.pays), caOk = !r.pays || lieuIsCanada(r.pays);
+  parts.forEach((x,i)=>{
+    if(used[i]) return; const k = lieuKey(x);
+    if(frOk && !r.departement && LIEU_DEPTS.has(k)){ r.departement = x; used[i] = true; if(!r.pays) r.pays = "France"; }
+    else if(frOk && !r.region && LIEU_REGIONS_FR.has(k)){ r.region = x; used[i] = true; if(!r.pays) r.pays = "France"; }
+    else if(caOk && !r.region && LIEU_REGIONS_CA.has(k)){ r.region = x; used[i] = true; if(!r.pays) r.pays = "Canada"; }
+    else if(!r.region && /^[A-Z]{2,4}$/.test(x) && LIEU_ABBR[x] && (!r.pays || lieuKey(r.pays) === lieuKey(LIEU_ABBR[x]))){ r.region = x; used[i] = true; if(!r.pays) r.pays = LIEU_ABBR[x]; }
+  });
+  let rest = parts.map((_,i)=>i).filter(i=>!used[i]);
+  if(!r.pays && parts.length >= 3 && rest.length && rest[rest.length-1] === parts.length-1){ r.pays = parts[parts.length-1]; rest.pop(); }   // « Commune, Région, Pays » (format Google Photos) avec un pays peu courant
+  if(!rest.length){
+    if(r.departement && parts[0] === r.departement) r.commune = r.departement;   // ex. « Paris, France »
+  }else if(r.pays && !lieuIsFrance(r.pays) && !lieuIsCanada(r.pays) && !r.region && rest.length >= 2){
+    r.commune = parts[rest[0]]; r.region = parts[rest[1]]; r.site = rest.slice(2).map(i=>parts[i]).join(", ");   // pays étranger : « Commune, Région, Pays »
+  }else{
+    r.commune = parts[rest[rest.length-1]]; r.site = rest.slice(0,-1).map(i=>parts[i]).join(", ");               // dernier = commune, les précédents = lieu précis
+  }
+  return r;
+}
+/* Niveaux « de base » d'un texte de lieu : géocodage mémorisé (v2) sinon découpage ; un ancien enregistrement (sans v) ne sert qu'à combler les trous. */
+function lieuBase(raw){
+  const h = lieuHierGet()[raw];
+  if(h && h.v === 2) return {commune:h.commune||"", departement:h.departement||"", region:h.region||"", pays:h.pays||"", site:h.site||"", manual:!!h.manual};
+  const r = lieuParse(raw);
+  if(h) ["departement","region"].forEach(L=>{ if(!r[L] && h[L]) r[L] = h[L]; });
+  if(h && !r.pays && h.pays && LIEU_PAYS.has(lieuKey(h.pays))) r.pays = h.pays;
+  return r;
+}
+function lieuIndex(){
+  if(_lieuIdx) return _lieuIdx;
+  const idx = new Map(), seen = new Set();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
+    const b = lieuBase(raw), k = lieuKey(b.commune); if(!k) continue;
+    let e = idx.get(k); if(!e) idx.set(k, e = {departement:new Set(), region:new Set(), pays:new Set()});
+    ["departement","region","pays"].forEach(L=>{ if(b[L]) e[L].add(b[L]); });
+  }
+  return (_lieuIdx = idx);
+}
+function lieuReset(){ _lieuCache = null; _lieuCache2 = null; _lieuCanon = null; _lieuIdx = null; }
+/* Complète Région (depuis le département) puis Pays (depuis département / région connus). */
+function lieuDeduce(r){
+  if(r.departement && !r.region){ const g = LIEU_DEPT_REGION.get(lieuKey(r.departement)); if(g) r.region = g; }
+  if(!r.pays){
+    if(r.departement && LIEU_DEPTS.has(lieuKey(r.departement))) r.pays = "France";
+    else if(r.region){
+      const k = lieuKey(r.region);
+      if(LIEU_REGIONS_FR.has(k)) r.pays = "France"; else if(LIEU_REGIONS_CA.has(k)) r.pays = "Canada"; else if(LIEU_ABBR[r.region]) r.pays = LIEU_ABBR[r.region];
+    }
+  }
+  return r;
+}
+/* Niveaux d'un lieu : de base, puis les niveaux manquants sont déduits de la COMMUNE (mêmes valeurs sur les autres lieux de cette commune). */
+/* Variantes d'écriture d'un même nom (casse, accents, tirets, apostrophes : « Saint-Étienne » / « saint etienne ») : une seule graphie est conservée
+   par niveau — la plus fréquente dans le catalogue, à égalité celle qui a des accents, et les noms officiels de régions / départements / pays priment. */
+var _lieuCanon = null;
+function lieuCanonMap(){
+  if(_lieuCanon) return _lieuCanon;
+  const cand = {pays:new Map(), region:new Map(), departement:new Map(), commune:new Map()};
+  const add = (L, v, w)=>{ if(!v) return; const k = lieuKey(v); if(!k) return; let m = cand[L].get(k); if(!m) cand[L].set(k, m = new Map()); m.set(v, (m.get(v)||0) + w); };
+  LIEU_PAYS_SUGGEST.forEach(v=>add("pays", v, 1000));
+  Object.keys(LIEU_REGION_DEPTS).forEach(rg=>{ add("region", rg, 1000); LIEU_REGION_DEPTS[rg].forEach(d=>add("departement", d, 1000)); });
+  const seen = new Set();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
+    const r = lieuLevelsRaw(raw) || {};
+    LIEU_ORDER.forEach(L=> add(L, r[L], 1));
+  }
+  const nonAscii = v=> (v.match(/[^\u0000-\u007f]/g)||[]).length;
+  const out = {};
+  for(const L of LIEU_ORDER){
+    out[L] = new Map();
+    cand[L].forEach((vars, k)=>{
+      let best = null, bs = -1;
+      vars.forEach((w, v)=>{ const sc = w * 100 + nonAscii(v) * 10 + (v === v.trim() ? 0 : -1) + (/[A-Z]/.test(v[0]) ? 1 : 0); if(sc > bs){ bs = sc; best = v; } });
+      out[L].set(k, best);
+    });
+  }
+  return (_lieuCanon = out);
+}
+function lieuLevels(lieu){
+  lieu = (lieu||"").trim(); if(!lieu) return null;
+  if(!_lieuCache2) _lieuCache2 = new Map();
+  if(_lieuCache2.has(lieu)) return _lieuCache2.get(lieu);
+  const raw = lieuLevelsRaw(lieu); if(!raw){ return null; }
+  const r = Object.assign({}, raw), cm = lieuCanonMap();
+  LIEU_ORDER.forEach(L=>{ if(r[L]){ const c = cm[L].get(lieuKey(r[L])); if(c) r[L] = c; } });
+  _lieuCache2.set(lieu, r); return r;
+}
+function lieuLevelsRaw(lieu){
+  lieu = (lieu||"").trim(); if(!lieu) return null;
+  if(!_lieuCache) _lieuCache = new Map();
+  if(_lieuCache.has(lieu)) return _lieuCache.get(lieu);
+  const r = lieuBase(lieu);
+  if(!r.manual){   // une correction manuelle est respectée telle quelle (y compris les niveaux laissés vides)
+    const e = lieuIndex().get(lieuKey(r.commune));
+    if(e) ["departement","region","pays"].forEach(L=>{ if(!r[L] && e[L].size === 1) r[L] = [...e[L]][0]; });
+    lieuDeduce(r);
+  }
+  _lieuCache.set(lieu, r); return r;
+}
+function lieuValue(raw, r, L){ return L === "lieu" ? raw : ((r && r[L]) || ""); }
+function lieuSelTouched(){ _lieuGV++; _lieuGC = null; }
+function lieuGroups(sel){
+  if(_lieuGC && _lieuGC.arr === sel && _lieuGC.n === sel.length && _lieuGC.v === _lieuGV) return _lieuGC.g;
+  const g = {};
+  for(const k of sel){ const i = k.indexOf(":"), L = k.slice(0,i); (g[L] = g[L] || new Set()).add(k.slice(i+1)); }
+  _lieuGC = {arr:sel, n:sel.length, v:_lieuGV, g}; return g;
+}
+function lieuMatchesSelection(p, sel){
+  const g = lieuGroups(sel), raw = (p.lieu||"").trim(), r = lieuLevels(raw);
+  for(const L in g) if(!g[L].has(lieuValue(raw, r, L))) return false;
+  return true;
+}
+function lieuRecords(){
+  const m = new Map();
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw) continue;
+    const e = m.get(raw); if(e) e.n++; else m.set(raw, {raw, r:lieuLevels(raw), n:1});
+  }
+  return [...m.values()];
+}
+function lieuLevelName(L){ return L === "lieu" ? "Lieu" : ((LIEU_LEVELS.find(x=>x[0]===L)||[L,L])[1]); }
+function lieuKeyLabel(k){ const i = k.indexOf(":"); return lieuLevelName(k.slice(0,i)) + " : " + (k.slice(i+1) || "non renseigné"); }
+function lieuByLevel(sel){
+  const by = {}; for(const k of sel){ const i = k.indexOf(":"); (by[k.slice(0,i)] = by[k.slice(0,i)] || []).push(k.slice(i+1)); } return by;
+}
+function lieuSummaryText(sel){
+  const by = lieuByLevel(sel);
+  return [...LIEU_ORDER, "lieu"].filter(L=>by[L]).map(L=> lieuLevelName(L) + " : " + (by[L].length <= 3 ? by[L].map(v=>v||"non renseigné").join(", ") : by[L].length + " valeurs")).join(" ; ");
+}
+/* Cocher / décocher une valeur, avec cascade (fonction pure sur la liste `sel`, testable sans l'écran) */
+function lieuApplyToggle(sel, key, checked, recs){
+  const add = k=>{ if(!sel.includes(k)) sel.push(k); };
+  const del = k=>{ const i = sel.indexOf(k); if(i >= 0) sel.splice(i,1); };
+  const i0 = key.indexOf(":"), L = key.slice(0,i0), v = key.slice(i0+1);
+  if(L === "lieu"){ if(checked) add(key); else del(key); return; }
+  const related = recs.filter(rec=> (rec.r ? rec.r[L] || "" : "") === v);
+  if(checked){
+    add(key);
+    for(const M of LIEU_ORDER) if(M !== L) for(const rec of related) add(M + ":" + ((rec.r && rec.r[M]) || ""));   // ancêtres ET descendants
+  }else{
+    del(key);
+    const idx = LIEU_ORDER.indexOf(L), finer = LIEU_ORDER.slice(idx+1);
+    const stillL = new Set(sel.filter(k=>k.startsWith(L+":")).map(k=>k.slice(L.length+1)));
+    const keep = {}; finer.forEach(M=> keep[M] = new Set());
+    for(const rec of recs) if(stillL.has((rec.r && rec.r[L]) || "")) finer.forEach(M=> keep[M].add((rec.r && rec.r[M]) || ""));
+    for(const M of finer) for(const rec of related){ const val = (rec.r && rec.r[M]) || ""; if(!keep[M].has(val)) del(M + ":" + val); }   // on retire aussi ce qui en dépendait
+  }
+}
+function lieuLevelsOn(){
+  try{ const a = JSON.parse(localStorage.getItem("imago_lieu_levels2") || "null"); if(Array.isArray(a)) return a.filter(x=>LIEU_ORDER.includes(x)); }catch(e){}
+  return LIEU_ORDER.slice();
+}
+function lieuLevelsStore(arr){ try{ localStorage.setItem("imago_lieu_levels2", JSON.stringify(arr)); }catch(e){} }
+function lieuNorm(t){ return (t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase(); }
+function renderLieuChips(){
+  const box = document.getElementById("lieuChips"), sum = document.getElementById("lieuSummary"); if(!box) return;
+  const sel = State.filters.lieux || [], by = lieuByLevel(sel); let html = "";
+  for(const L of [...LIEU_ORDER, "lieu"]){
+    const vals = by[L]; if(!vals) continue;
+    if(vals.length <= 3) vals.forEach(v=>{ html += `<span class="lieu-chip">${escapeHtml(lieuKeyLabel(L+":"+v))}<button type="button" data-key="${escapeHtml(L+":"+v)}" title="Retirer">✕</button></span>`; });
+    else html += `<span class="lieu-chip">${escapeHtml(lieuLevelName(L))} ×${vals.length}<button type="button" data-level="${L}" title="Retirer ce niveau">✕</button></span>`;
+  }
+  box.innerHTML = html;
+  if(sum) sum.textContent = sel.length ? `${activePhotos().length} fichier(s) affiché(s) pour cette sélection` : "";
+}
+function renderLieuPanel(){
+  const box = document.getElementById("lieuChoices"); if(!box) return;
+  const on = lieuLevelsOn(), use = on.length ? on : ["lieu"];
+  document.querySelectorAll("#lieuLevels input").forEach(c=>{ c.checked = on.includes(c.dataset.level); });
+  const sel = State.filters.lieux || [], g = lieuGroups(sel), selSet = new Set(sel), recs = lieuRecords();
+  const q = lieuNorm((document.getElementById("lieuFind")||{}).value).trim();
+  let html = "";
+  for(const L of use){
+    const cnt = new Map(), ctx = new Map();
+    for(const rec of recs){
+      let ok = true;
+      for(const X in g){ if(X !== L && !g[X].has(lieuValue(rec.raw, rec.r, X))){ ok = false; break; } }   // liste réduite aux valeurs compatibles avec les AUTRES niveaux cochés
+      if(!ok) continue;
+      const v = lieuValue(rec.raw, rec.r, L), r = rec.r || {};
+      cnt.set(v, (cnt.get(v)||0) + rec.n);
+      if(!ctx.has(v)) ctx.set(v, L==="commune" ? (r.departement||r.region||r.pays) : L==="departement" ? (r.region||r.pays) : L==="region" ? r.pays : "");
+    }
+    if(g[L]) for(const v of g[L]) if(!cnt.has(v)) cnt.set(v, 0);   // une valeur cochée reste visible pour pouvoir être décochée
+    let vals = [...cnt.keys()].sort((a,b)=> a==="" ? 1 : b==="" ? -1 : a.localeCompare(b,"fr"));
+    if(q) vals = vals.filter(v=> lieuNorm(v).includes(q));
+    if(!vals.length) continue;
+    if(use.length > 1) html += `<div class="lh">${L==="lieu"?"Lieux":lieuLevelName(L)} (${vals.length})</div>`;
+    for(const v of vals){
+      const key = L + ":" + v, c = ctx.get(v);
+      html += `<label><input type="checkbox" data-key="${escapeHtml(key)}"${selSet.has(key)?" checked":""}> <span class="${v===""?"none":""}">${v===""?"— non renseigné —":escapeHtml(v)}</span>${c?` <span class="ctx">(${escapeHtml(c)})</span>`:""}<span class="n">${cnt.get(v)}</span></label>`;
+    }
+  }
+  box.innerHTML = html || '<span class="none">Aucun lieu' + (q ? " pour cette recherche" : " compatible") + '.</span>';
+  renderLieuChips();
+}
+function lieuSelectionChanged(){ lieuSelTouched(); saveFilters(); renderLieuPanel(); afterFilterChange(false); }
+function lieuToggle(key, checked){
+  State.filters.lieux = State.filters.lieux || [];
+  lieuApplyToggle(State.filters.lieux, key, checked, lieuRecords());
+  if(checked && !key.startsWith("lieu:")){ _lfFocusLevel = key.slice(0, key.indexOf(":")); lieuLevelsStore(LIEU_ORDER.slice()); }   // montre les 4 niveaux : on y voit les cases pré-cochées
+  lieuSelectionChanged();
+}
+(function(){
+  const box = document.getElementById("lieuChoices"); if(!box) return;
+  box.addEventListener("change", e=>{
+    const k = e.target && e.target.dataset && e.target.dataset.key; if(!k) return;
+    e.target.blur(); lieuToggle(k, e.target.checked);
+  });
+  document.getElementById("lieuChips").addEventListener("click", e=>{
+    const d = e.target && e.target.dataset; if(!d) return;
+    if(d.key) lieuToggle(d.key, false);
+    else if(d.level){ State.filters.lieux = (State.filters.lieux||[]).filter(k=>!k.startsWith(d.level+":")); lieuSelectionChanged(); }
+  });
+  document.getElementById("lieuLevels").addEventListener("change", e=>{
+    lieuLevelsStore([...document.querySelectorAll("#lieuLevels input:checked")].map(c=>c.dataset.level));
+    e.target.blur(); renderLieuPanel();
+  });
+  document.getElementById("lieuFind").addEventListener("input", renderLieuPanel);
+  document.getElementById("lieuClear").addEventListener("click", ()=>{ State.filters.lieux = []; lieuSelectionChanged(); });
+  document.getElementById("lieuEnrich").addEventListener("click", ()=> lieuEnrich(document.getElementById("lieuEnrich")));
+})();
+/* ===== Correction manuelle d'un lieu : commune (+ département, région) et pays forcé ===== */
+function lieuIsIncomplete(r){ return !r || !r.pays || !r.region || (lieuIsFrance(r.pays) && !r.departement); }
+function lfEl(id){ return document.getElementById(id); }
+/* Si des Pays / Régions / Départements / Communes sont cochés dans « Liste par Lieu » (panneau Recherches), la liste de correction
+   est limitée aux lieux correspondants (même logique ET entre niveaux / OU dans un niveau que le filtre). */
+function lfScope(){
+  const sel = State.filters.lieux || [], box = lfEl("lfRestrict");
+  return {has: sel.length > 0, on: sel.length > 0 && !!(box && box.checked), sel};
+}
+function lfRows(onlyIncomplete){
+  const rows = [], seen = new Set(), hier = lieuHierGet(), sc = lfScope(), g = sc.on ? lieuGroups(sc.sel) : null;
+  for(const p of State.photos){
+    if(p.corbeille) continue;
+    const raw = (p.lieu||"").trim(); if(!raw || seen.has(raw)) continue; seen.add(raw);
+    const r = lieuLevels(raw) || {}, h = hier[raw];
+    if(g){ let ok = true; for(const L in g) if(!g[L].has(lieuValue(raw, r, L))){ ok = false; break; } if(!ok) continue; }
+    rows.push({raw, r, manual:!!(h && h.manual), inc:lieuIsIncomplete(r)});
+  }
+  rows.sort((a,b)=> (b.inc - a.inc) || a.raw.localeCompare(b.raw, "fr"));
+  return (onlyIncomplete && !sc.on) ? rows.filter(x=>x.inc && !x.manual) : rows;
+}
+var _lfFocusLevel = "";   // dernier niveau (Pays / Région / Département) coché à la main dans le panneau Recherches
+function lfEmptyScopeHint(){
+  const sel = State.filters.lieux || [], noLieu = State.photos.filter(p=>!p.corbeille && !(p.lieu||"").trim() && lieuMatchesSelection(p, sel)).length;
+  return noLieu ? "⚠ Les " + noLieu + " image(s) correspondant à vos cases cochées n'ont AUCUN texte dans la rubrique Lieu (valeur « non renseigné ») : il n'y a donc rien à corriger ici. Saisissez leur lieu depuis la modale Infos de chaque image, ou décochez « non renseigné » dans Recherches."
+    : "Aucun lieu ne correspond aux cases cochées dans Recherches (décochez la case ci-dessus pour voir tous les lieux).";
+}
+function lfBulkLevels(){   // niveaux proposés au remplacement en bloc, pré-cochés : celui que vous avez coché, sinon le plus haut
+  const g = lieuGroups(State.filters.lieux || []), avail = ["pays","region","departement"].filter(L=>g[L]);
+  const def = avail.includes(_lfFocusLevel) ? _lfFocusLevel : avail[0];
+  return {avail, def};
+}
+function lfScopeUi(nRows){
+  const sc = lfScope(), box = lfEl("lfScope"), bulk = lfEl("lfBulk");
+  box.style.display = sc.has ? "" : "none";
+  if(sc.has) lfEl("lfScopeTxt").textContent = "Limiter aux lieux cochés dans Recherches — " + lieuSummaryText(sc.sel);
+  lfEl("lfOnly").disabled = sc.on;
+  const {avail, def} = lfBulkLevels(), show = sc.on && avail.length && nRows > 0;
+  bulk.style.display = show ? "" : "none";
+  if(show){
+    lfEl("lfBulkN").textContent = nRows;
+    bulk.querySelectorAll("input[data-bulk]").forEach(c=>{
+      const first = !bulk.dataset.init || bulk.dataset.init !== sc.sel.join("|");
+      c.disabled = !avail.includes(c.dataset.bulk);
+      if(c.disabled) c.checked = false; else if(first) c.checked = (c.dataset.bulk === def);
+    });
+    bulk.dataset.init = sc.sel.join("|");
+  }
+}
+/* Remplacement en bloc : pour chaque lieu listé, les champs choisis (Pays / Région / Département) prennent la valeur saisie ; le reste est conservé. */
+function lfSaveAll(){
+  const sc = lfScope(); if(!sc.on){ toast("Cochez d'abord un Pays / une Région / un Département dans Recherches.", 3500); return; }
+  const levels = [...lfEl("lfBulk").querySelectorAll("input[data-bulk]:checked")].map(c=>c.dataset.bulk);
+  if(!levels.length){ toast("Cochez le(s) champ(s) à remplacer.", 3000); return; }
+  const ids = {pays:"lfPays", region:"lfRegion", departement:"lfDept"}, nv = {};
+  for(const L of levels){ nv[L] = lfEl(ids[L]).value.trim(); if(!nv[L]){ toast("Saisissez la nouvelle valeur du champ « " + lieuLevelName(L) + " » ci-dessus.", 3500); lfEl(ids[L]).focus(); return; } }
+  const rows = lfRows(false); if(!rows.length) return;
+  const txt = levels.map(L=> lieuLevelName(L) + " → « " + nv[L] + " »").join(", ");
+  if(!confirm("Remplacer " + txt + " pour les " + rows.length + " lieu(x) listé(s) ?")) return;
+  const hier = lieuHierGet(), del = lieuDelGet(), old = {}, now = Date.now();
+  levels.forEach(L=> old[L] = new Set());
+  for(const row of rows){
+    const r = lieuLevels(row.raw) || {}, n = {commune:r.commune||"", site:r.site||"", departement:r.departement||"", region:r.region||"", pays:r.pays||""};
+    for(const L of levels){ old[L].add(n[L]); n[L] = nv[L]; }
+    hier[row.raw] = Object.assign(n, {auto:false, manual:true, v:2, t:now});
+    delete del[row.raw];
+  }
+  lieuDelPersist(); lieuHierPersist();
+  // la sélection du panneau Recherches suit : l'ancienne valeur est remplacée par la nouvelle
+  let fl = State.filters.lieux || [];
+  for(const L of levels){ fl = fl.filter(k=> !(k.startsWith(L+":") && old[L].has(k.slice(L.length+1)))); if(!fl.includes(L+":"+nv[L])) fl.push(L+":"+nv[L]); }
+  State.filters.lieux = fl; lieuSelectionChanged();
+  try{ lfBuildLists(); }catch(e){}
+  lfRender(); toast("✔ " + rows.length + " lieu(x) corrigé(s) : " + txt + ".", 3500);
+}
+function lfRender(selectRaw){
+  const sel = lfEl("lfSelect"), only = lfEl("lfOnly").checked, rows = lfRows(only);
+  sel.innerHTML = rows.map(x=>`<option value="${escapeHtml(x.raw)}">${x.manual ? "✔ " : x.inc ? "⚠ " : ""}${escapeHtml(x.raw)}  →  ${escapeHtml([x.r.pays||"?", x.r.region||"?", x.r.departement||"?", x.r.commune||"?"].join(" / "))}</option>`).join("");
+  lfEl("lfCount").textContent = rows.length + " lieu(x)";
+  lfScopeUi(rows.length);
+  if(rows.length){ sel.value = rows.some(x=>x.raw === selectRaw) ? selectRaw : rows[0].raw; lfLoad(sel.value); }
+  else{ ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).value = ""); lfEl("lfHint").textContent = lfScope().on ? lfEmptyScopeHint() : only ? "Aucun lieu incomplet : tout est renseigné 🎉" : "Aucun lieu dans le catalogue."; }
+}
+function lfLoad(raw){
+  const r = lieuLevels(raw) || {}, h = lieuHierGet()[raw];
+  lfEl("lfCommune").value = r.commune || ""; lfEl("lfDept").value = r.departement || ""; lfEl("lfRegion").value = r.region || ""; lfEl("lfPays").value = r.pays || "";
+  lfEl("lfHint").textContent = (r.site ? "Lieu précis : « " + r.site + " ». " : "") + (h && h.manual ? "Correction manuelle enregistrée." : "Valeurs actuelles (déduites) — modifiez ce qui est faux.");
+}
+function lfBuildLists(){
+  const communes = new Set(), depts = new Set(), regions = new Set(), pays = new Set(LIEU_PAYS_SUGGEST);
+  Object.keys(LIEU_REGION_DEPTS).forEach(rg=>{ regions.add(rg); LIEU_REGION_DEPTS[rg].forEach(d=>depts.add(d)); });
+  ["Québec","Ontario","Colombie-Britannique","Alberta","Manitoba","Nouvelle-Écosse","Nouveau-Brunswick"].forEach(x=>regions.add(x));
+  for(const rec of lieuRecords()){ const r = rec.r || {}; if(r.commune) communes.add(r.commune); if(r.departement) depts.add(r.departement); if(r.region) regions.add(r.region); if(r.pays) pays.add(r.pays); }
+  const fill = (id,set)=>{
+    const L = {lfCommuneList:"commune", lfDeptList:"departement", lfRegionList:"region", lfPaysList:"pays"}[id], cm = lieuCanonMap()[L], byKey = new Map();
+    for(const v of set){ const k = lieuKey(v), c = (cm && cm.get(k)) || v; if(!byKey.has(k)) byKey.set(k, c); }
+    lfEl(id).innerHTML = [...byKey.values()].sort((a,b)=>a.localeCompare(b,"fr")).map(v=>`<option value="${escapeHtml(v)}">`).join("");
+  };
+  fill("lfCommuneList",communes); fill("lfDeptList",depts); fill("lfRegionList",regions); fill("lfPaysList",pays);
+}
+/* Saisie : ce qui est vide est déduit (commune connue ailleurs → ses niveaux ; département → région ; région/département → pays) */
+function lfAuto(){
+  const v = id=> lfEl(id).value.trim(), r = {commune:v("lfCommune"), departement:v("lfDept"), region:v("lfRegion"), pays:v("lfPays")}, filled = [];
+  const e = lieuIndex().get(lieuKey(r.commune));
+  if(e) ["departement","region","pays"].forEach(L=>{ if(!r[L] && e[L].size === 1){ r[L] = [...e[L]][0]; filled.push(L); } });
+  const before = {...r}; lieuDeduce(r);
+  ["region","pays"].forEach(L=>{ if(r[L] && !before[L]) filled.push(L); });
+  const ids = {departement:"lfDept", region:"lfRegion", pays:"lfPays"};
+  ["departement","region","pays"].forEach(L=>{ if(r[L] && !v(ids[L])) lfEl(ids[L]).value = r[L]; });
+  const names = {departement:"département", region:"région", pays:"pays"};
+  const pz = v("lfPays");
+  lfEl("lfHint").textContent = (filled.length ? "Déduit : " + [...new Set(filled)].map(L=>names[L]).join(", ") + ". " : "")
+    + (pz && !LIEU_PAYS.has(lieuKey(pz)) ? "⚠ « " + pz + " » n'est pas dans ma liste de pays : il sera enregistré tel quel." : "");
+}
+function lfSave(){
+  const raw = lfEl("lfSelect").value; if(!raw){ toast(lfScope().on ? "La liste est vide : voir le message sous les champs." : "Choisissez d'abord un lieu.", 3500); return; }
+  lfAuto();
+  const v = id=> lfEl(id).value.trim(), commune = v("lfCommune");
+  if(!commune){ toast("Indiquez au moins la commune.", 3000); lfEl("lfCommune").focus(); return; }
+  const prev = lieuLevels(raw) || {};
+  const site = prev.site || (prev.commune && lieuKey(prev.commune) !== lieuKey(commune) ? prev.commune : "");   // l'ancien nom devient le « lieu précis »
+  lieuHierGet()[raw] = {commune, site, departement:v("lfDept"), region:v("lfRegion"), pays:v("lfPays"), auto:false, manual:true, v:2, t:Date.now()};
+  { const d = lieuDelGet(); if(d[raw]){ delete d[raw]; lieuDelPersist(); } }
+  lieuHierPersist(); lieuAfterManualChange();
+  const idx = [...lfEl("lfSelect").options].findIndex(o=>o.value === raw), nextOpt = lfEl("lfSelect").options[idx+1];
+  lfRender(nextOpt ? nextOpt.value : raw);
+  toast("✔ « " + raw + " » corrigé.", 2000);
+}
+function lieuAfterManualChange(){ try{ renderLieuPanel(); if(filtersActive()) afterFilterChange(false); }catch(e){} }
+(function(){
+  if(!lfEl("lieuFix")) return;
+  lfEl("lieuFix").addEventListener("click", ()=>{ lfBuildLists(); lfEl("lfRestrict").checked = true; lfEl("lfBulk").dataset.init = ""; lfRender(); openModal("modalLieuFix"); });
+  lfEl("lfRestrict").addEventListener("change", ()=> lfRender(lfEl("lfSelect").value));
+  lfEl("lfSaveAll").addEventListener("click", lfSaveAll);
+  lfEl("lfSelect").addEventListener("change", ()=> lfLoad(lfEl("lfSelect").value));
+  lfEl("lfOnly").addEventListener("change", ()=> lfRender(lfEl("lfSelect").value));
+  ["lfCommune","lfDept","lfRegion","lfPays"].forEach(id=> lfEl(id).addEventListener("input", lfAuto));
+  lfEl("lfSave").addEventListener("click", lfSave);
+  lfEl("lfReset").addEventListener("click", ()=>{
+    const raw = lfEl("lfSelect").value, h = raw && lieuHierGet()[raw];
+    if(!h || !h.manual){ toast("Aucune correction manuelle pour ce lieu.", 2500); return; }
+    delete lieuHierGet()[raw]; { const d = lieuDelGet(); d[raw] = Date.now(); lieuDelPersist(); }
+    lieuHierPersist(); lieuAfterManualChange(); lfRender(raw); toast("Correction annulée.", 2000);
+  });
+})();
+/* Complète Pays / Région / Département des lieux qui n'en ont pas (OpenStreetMap Nominatim, 1 requête par seconde, réponse mémorisée). */
+async function lieuEnrich(btn){
+  const hier = lieuHierGet();
+  const todo = [...new Set(State.photos.filter(p=>!p.corbeille && p.lieu && p.lieu.trim()).map(p=>p.lieu.trim()))].filter(l=>!(hier[l] && hier[l].v === 2));
+  if(!todo.length){ toast("Tous les lieux ont déjà leurs niveaux (Pays / Région / Département).", 3000); return; }
+  if(navigator.onLine === false){ toast("Connexion internet nécessaire pour compléter les lieux.", 3500); return; }
+  const label = btn.textContent; btn.disabled = true;
+  let ok = 0, miss = 0, stopped = false;
+  for(let i = 0; i < todo.length; i++){
+    btn.textContent = "🧭 " + (i+1) + "/" + todo.length + "…";
+    if(hier[todo[i]] && hier[todo[i]].manual) continue;
+    try{
+      const pz = lieuParse(todo[i]), qs = [pz.commune, pz.region, pz.pays].filter(Boolean).join(", ") || todo[i];   // on cherche la COMMUNE (pas le lieu-dit)
+      const res = await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=1&accept-language=fr&q=" + encodeURIComponent(qs));
+      if(!res.ok) throw new Error("HTTP " + res.status);
+      const data = await res.json(), a = data[0] && data[0].address;
+      if(a){
+        hier[todo[i]] = {commune: pz.commune || a.village || a.town || a.city || "", site: pz.site || "", departement: a.county || a.state_district || pz.departement || "", region: a.state || a.region || pz.region || "", pays: a.country || pz.pays || "", auto:true, v:2, t:Date.now()};
+        ok++;
+      }else miss++;
+    }catch(e){ stopped = true; console.warn("Compléter les lieux :", e); break; }
+    if(i % 5 === 4) lieuHierPersist();
+    await new Promise(r=>setTimeout(r, 1100));
+  }
+  lieuHierPersist(); btn.disabled = false; btn.textContent = label;
+  renderLieuPanel(); if(filtersActive()) afterFilterChange(false);
+  toast(stopped ? `Interrompu (réseau ou limite du service) : ${ok} lieu(x) complété(s).` : `🧭 ${ok} lieu(x) complété(s)` + (miss ? `, ${miss} introuvable(s) — touchez ✏️ Corriger pour les renseigner` : "") + ".", 6000);
+}
+
+/* ===== Sauvegarde / synchronisation des corrections de lieux entre appareils =====
+   Les corrections (✏️ Corriger = « manual », 🧭 Compléter = automatiques) vivent dans localStorage (imago_lieu_hier), donc propres à chaque appareil.
+   On les exporte en un petit fichier « imago_lieux.json » (dossier IMAGINES de Drive, ou fichier à la main) et on FUSIONNE à la lecture :
+   par lieu, une correction manuelle l'emporte sur une automatique, sinon la plus récente (horodatage t) l'emporte ; « Annuler ma correction » est propagé. */
+var LIEU_DRIVE_FILE = "imago_lieux.json";
+var _lieuDel = null;   // tombstones : lieux dont la correction manuelle a été annulée (raw → horodatage)
+function lieuDelGet(){ if(!_lieuDel){ try{ _lieuDel = JSON.parse(localStorage.getItem("imago_lieu_del") || "{}") || {}; }catch(e){ _lieuDel = {}; } } return _lieuDel; }
+function lieuDelPersist(){ try{ localStorage.setItem("imago_lieu_del", JSON.stringify(lieuDelGet())); }catch(e){} }
+function lieuSyncExport(){
+  return {app:"imago", type:"lieux", version:1, savedAt:new Date().toISOString(), entries:lieuHierGet(), deleted:lieuDelGet()};
+}
+function lieuSyncClean(e){
+  if(!e || typeof e !== "object") return null;
+  const s = x=> typeof x === "string" ? x : "";
+  return {commune:s(e.commune), site:s(e.site), departement:s(e.departement), region:s(e.region), pays:s(e.pays), auto:!!e.auto, manual:!!e.manual, v:2, t:(+e.t)||0};
+}
+/* Fusionne un fichier de corrections dans l'appareil ; renvoie le nombre de lieux modifiés ici. */
+function lieuSyncMerge(data){
+  if(!data || typeof data !== "object" || !data.entries || typeof data.entries !== "object") throw new Error("Ce fichier n'est pas une sauvegarde de lieux Imago.");
+  const loc = lieuHierGet(), del = lieuDelGet(), tOf = e=> (e && +e.t) || 0;
+  let changed = 0;
+  const remDel = (data.deleted && typeof data.deleted === "object") ? data.deleted : {};
+  for(const raw in remDel){
+    const td = +remDel[raw] || 0; if(!td) continue;
+    if(td > (del[raw] || 0)) del[raw] = td;
+    const e = loc[raw]; if(e && e.manual && td > tOf(e)){ delete loc[raw]; changed++; }
+  }
+  for(const raw in data.entries){
+    const e = lieuSyncClean(data.entries[raw]); if(!e || !raw.trim()) continue;
+    if(e.manual && del[raw] && del[raw] >= e.t) continue;       // correction annulée depuis
+    const cur = loc[raw];
+    const better = !cur || (e.manual !== !!cur.manual ? e.manual : e.t > tOf(cur));
+    if(better){ loc[raw] = e; changed++; if(e.manual && del[raw] && del[raw] < e.t) delete del[raw]; }
+  }
+  if(changed){ lieuDelPersist(); lieuHierPersist(); }
+  else lieuDelPersist();
+  return changed;
+}
+function lieuSyncRefreshUi(){ try{ lieuReset(); renderLieuPanel(); if(filtersActive()) afterFilterChange(false); if(lfEl("modalLieuFix") && lfEl("modalLieuFix").classList.contains("show")){ lfBuildLists(); lfRender(lfEl("lfSelect").value); } }catch(e){ console.warn(e); } }
+/* Dossier « Imago-Prive » à la racine de Mon Drive (= G:\\Mon Drive\\Imago-Prive avec Drive pour ordinateur) ; créé s'il n'existe pas. */
+var LIEU_DRIVE_FOLDER = "Imago-Prive";
+async function ensurePriveFolder(){
+  const cached = localStorage.getItem("imago_drive_prive_folder");
+  if(cached && await driveFileStillExists(cached)) return cached;
+  const q = encodeURIComponent(`name='${LIEU_DRIVE_FOLDER}' and mimeType='application/vnd.google-apps.folder' and 'root' in parents and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&orderBy=createdTime&spaces=drive`)).json();
+  let id = j.files && j.files[0] && j.files[0].id;
+  if(!id){
+    const c = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?fields=id`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:LIEU_DRIVE_FOLDER, mimeType:"application/vnd.google-apps.folder", parents:["root"]})})).json();
+    id = c.id;
+  }
+  try{ localStorage.setItem("imago_drive_prive_folder", id); }catch(e){}
+  return id;
+}
+async function lieuxDriveSync(){
+  if(!State.drive.token) throw new Error("Connectez-vous d'abord à Drive (menu ☰ → Connecter à Drive).");
+  const folderId = await ensurePriveFolder();
+  const q = encodeURIComponent(`name='${LIEU_DRIVE_FILE}' and '${folderId}' in parents and trashed=false`);
+  const list = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,modifiedTime)&orderBy=modifiedTime%20desc&pageSize=10`)).json();
+  const files = list.files || []; let changed = 0;
+  for(const f of files){
+    try{ changed += lieuSyncMerge(await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).json()); }
+    catch(e){ if(/session Drive/.test(e.message)) throw e; console.warn("Lieux : fichier Drive illisible", f.id, e); }
+  }
+  const json = JSON.stringify(lieuSyncExport());
+  const boundary = "imago_boundary_" + Date.now(), existing = files[0] && files[0].id;
+  const meta = existing ? {name:LIEU_DRIVE_FILE, mimeType:"application/json"} : {name:LIEU_DRIVE_FILE, mimeType:"application/json", parents:[folderId]};
+  const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${json}\r\n--${boundary}--`;
+  await driveApiFetch(existing ? `https://www.googleapis.com/upload/drive/v3/files/${existing}?uploadType=multipart` : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart`,
+    {method: existing ? "PATCH" : "POST", headers:{"Content-Type": `multipart/related; boundary=${boundary}`}, body});
+  if(changed) lieuSyncRefreshUi();
+  return {changed, total:Object.keys(lieuHierGet()).length};
+}
+/* Appelé après chargement / sauvegarde du catalogue : sans bruit, sans jamais bloquer. */
+function lieuxDriveSyncQuiet(){
+  if(!State.drive.token) return;
+  lieuxDriveSync().then(r=>{ if(r.changed) toast("☁️ " + r.changed + " correction(s) de lieux récupérée(s) depuis Drive.", 3500); })
+    .catch(e=> console.warn("Synchro des lieux :", e));
+}
+async function lieuSyncClick(btn){
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "☁️ …";
+  try{ const r = await lieuxDriveSync(); toast("☁️ Lieux synchronisés avec Drive (" + r.total + " lieu(x))" + (r.changed ? " — " + r.changed + " récupéré(s) d'un autre appareil." : "."), 4500); }
+  catch(e){ toast(e.message, 5000); }
+  finally{ btn.disabled = false; btn.textContent = label; }
+}
+(function(){
+  if(!lfEl("lieuSync")) return;
+  lfEl("lieuSync").addEventListener("click", ()=> lieuSyncClick(lfEl("lieuSync")));
+  lfEl("lfSync").addEventListener("click", ()=> lieuSyncClick(lfEl("lfSync")));
+  lfEl("lfExport").addEventListener("click", ()=>{
+    const blob = new Blob([JSON.stringify(lieuSyncExport(), null, 1)], {type:"application/json"}), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = LIEU_DRIVE_FILE; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 5000); toast("Corrections de lieux exportées (" + LIEU_DRIVE_FILE + ").", 3000);
+  });
+  lfEl("lfImport").addEventListener("click", ()=> lfEl("lfImportFile").click());
+  lfEl("lfImportFile").addEventListener("change", async e=>{
+    const f = e.target.files && e.target.files[0]; e.target.value = ""; if(!f) return;
+    try{ const n = lieuSyncMerge(JSON.parse(await f.text())); lieuSyncRefreshUi(); toast("⬆ " + n + " lieu(x) importé(s) ou mis à jour.", 3500); }
+    catch(err){ toast(err.message || "Fichier illisible.", 4000); }
+  });
+})();
+
 function populateFilterOptions(){
   fillSelect("fAuteur", uniqueAuteurValues(), State.filters.auteur);
   fillSelect("fPersonnage", uniquePersonnageTokens(), State.filters.personnage);
   fillSelect("fLieu", uniqueValues("lieu"), State.filters.lieu);
   fillSelect("fType", uniqueFileTypes(), State.filters.type);
+  try{ lieuReset(); renderLieuPanel(); }catch(e){ console.warn("Liste par Lieu :", e); }
   populateInfoModalDatalists(); // suggestions de saisie (Titre/Personnage/Lieu) de la modale Infos — voir plus bas
 }
 /* Suggestions de saisie ("tapez les 1ères lettres") pour les champs texte de
@@ -6207,13 +6845,15 @@ function populateInfoModalDatalists(){
    de la toute première image du catalogue. */
 const FILTERS_KEY = "imago_filters";
 function loadSavedFilters(){
-  const empty = {auteur:"", personnage:"", lieu:"", favori:"", type:"", titre:"", tout:""};
+  const empty = {auteur:"", personnage:"", lieu:"", lieux:[], favori:"", type:"", titre:"", tout:""};
   try{
     const o = JSON.parse(localStorage.getItem(FILTERS_KEY) || "null");
     if(o && typeof o === "object"){
       for(const k of Object.keys(empty)) if(typeof o[k] === "string") empty[k] = o[k];
+      if(Array.isArray(o.lieux)) empty.lieux = o.lieux.filter(x=>typeof x === "string");
     }
   }catch(e){}
+  if(empty.lieu){ empty.lieux.push("lieu:" + empty.lieu); empty.lieu = ""; } // ancien filtre « lieu exact » -> nouvelle sélection
   return empty;
 }
 function saveFilters(){
@@ -6318,7 +6958,8 @@ document.getElementById("btnSortByFileName").addEventListener("click", ()=>{
 updateSortByFileNameBtn();
 updateSortOrderBtn();
 function resetFilters(){
-  State.filters = {auteur:"", personnage:"", lieu:"", favori:"", type:"", titre:"", tout:""};
+  State.filters = {auteur:"", personnage:"", lieu:"", lieux:[], favori:"", type:"", titre:"", tout:""};
+  try{ const lf=document.getElementById("lieuFind"); if(lf) lf.value=""; renderLieuPanel(); }catch(e){}
   document.getElementById("fToutAzimut").value="";
   document.getElementById("fAuteur").value="";
   document.getElementById("fPersonnage").value="";
@@ -6509,7 +7150,13 @@ document.getElementById("btnImpDrive").addEventListener("click", async ()=>{
           }while(tok);
           const list = all.filter(x=> /^(image|video)\//.test(x.mimeType || ""));
           const csvList = all.filter(x=> /\.csv$/i.test(x.name || ""));
-          const download = async x => new File([await (await driveApiFetch(api.replace("?","/") + x.id + "?alt=media")).blob()], x.name, {type:x.mimeType, lastModified:Date.parse(x.modifiedTime)||Date.now()});
+          const download = async x => {
+            const dlT0 = performance.now();
+            const f = new File([await (await driveApiFetch(api.replace("?","/") + x.id + "?alt=media")).blob()], x.name, {type:x.mimeType, lastModified:Date.parse(x.modifiedTime)||Date.now()});
+            const dlDt = performance.now() - dlT0;
+            if(dlDt > SLOW_FILE_LOG_MS) logSlow("Téléchargement Drive lent", dlDt, slowFileLabel(f));
+            return f;
+          };
 
           // 2) Catalogue(s) : fichiers minuscules, téléchargés d'abord → même modale de choix que pour un
           //    dossier local (catalogue + tri + critère + personnages), AVANT de télécharger les médias.
@@ -6537,11 +7184,13 @@ document.getElementById("btnImpDrive").addEventListener("click", async ()=>{
           }
 
           // 4) Téléchargement des seuls médias retenus.
+          const dlAllStart = performance.now();
           const files = [];
           for(let i=0;i<toGet.length;i++){
             body.textContent = `Téléchargement ${i+1} / ${toGet.length}…`;
             files.push(await download(toGet[i]));
           }
+          if(files.length && performance.now() - dlAllStart > 60000) logSlow("Téléchargement Drive (total)", performance.now() - dlAllStart, `${files.length} fichier(s) du dossier « ${f.name} »`);
           close();
           if(!files.length) return toast(notKept.length ? "Aucune photo/vidéo du dossier ne correspond aux filtres choisis — rien à charger." : "Aucune image ni vidéo dans ce dossier.");
           // Les médias NON téléchargés restent présents sur Drive : on les déclare par de simples « coquilles »
@@ -8928,6 +9577,94 @@ document.getElementById("btnDriveFolderPickerDeleteDuplicates").addEventListener
 /* Nombre d'images les plus récentes traitées et affichées immédiatement ;
    le reste du dossier est traité ensuite en arrière-plan, par petits
    paquets, sans bloquer l'écran (voir plus bas). */
+/* ---- Journal des lenteurs ----------------------------------------------------
+   Consigne, de façon durable (localStorage, 300 lignes au plus : les plus anciennes sont effacées en premier), ce qui a été
+   anormalement long : lecture du catalogue, préparation avant la 1re image, fichier lent à importer, téléchargement Drive lent,
+   stockage « cloud » non disponible hors connexion, interface figée (tâche > 2 s), sauvegarde en lot.
+   Consultable dans le menu ☰ › Agencement › « Journal des lenteurs » (copie, export CSV, effacement). */
+const SLOWLOG_KEY = "imago_slow_log", SLOWLOG_MAX = 300;
+const SLOW_FILE_LOG_MS = 4000;  // un fichier qui met plus de 4 s à être importé / téléchargé est consigné
+const SLOW_UI_LOG_MS = 2000;    // une tâche qui fige l'interface plus de 2 s est consignée
+let slowLog = [];
+try{ const raw = JSON.parse(localStorage.getItem(SLOWLOG_KEY) || "[]"); if(Array.isArray(raw)) slowLog = raw.slice(-SLOWLOG_MAX); }catch(e){}
+let slowLogSaveTimer = 0;
+function saveSlowLogNow(){ clearTimeout(slowLogSaveTimer); slowLogSaveTimer = 0; try{ localStorage.setItem(SLOWLOG_KEY, JSON.stringify(slowLog)); }catch(e){} }
+function updateSlowLogButton(){
+  const b = document.getElementById("btnSlowLog");
+  if(b) b.textContent = `⏱️ Journal des lenteurs (${slowLog.length})`;
+}
+function fmtSlowMs(ms){ return ms < 1000 ? `${ms} ms` : ms < 60000 ? `${(ms/1000).toFixed(1)} s` : `${Math.floor(ms/60000)} min ${String(Math.round((ms%60000)/1000)).padStart(2,"0")} s`; }
+function logSlow(op, ms, detail){
+  try{
+    slowLog.push({t: localDateTimeFromTimestamp(Date.now()), op: String(op), ms: Math.round(ms), detail: detail ? String(detail) : ""});
+    if(slowLog.length > SLOWLOG_MAX) slowLog.splice(0, slowLog.length - SLOWLOG_MAX);
+    console.warn(`[Imago] Lenteur — ${op} : ${fmtSlowMs(Math.round(ms))}${detail ? " — " + detail : ""}`);
+    updateSlowLogButton();
+    if(!slowLogSaveTimer) slowLogSaveTimer = setTimeout(saveSlowLogNow, 1500);
+  }catch(e){}
+}
+function slowFileLabel(f){ return f ? (f.webkitRelativePath || f.name || "") + (f.size ? ` (${Math.round(f.size/1024)} Ko)` : "") : ""; }
+// Un onglet passé en arrière-plan / fermé par Android ne doit pas perdre les dernières lignes
+window.addEventListener("pagehide", saveSlowLogNow);
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "hidden") saveSlowLogNow(); });
+try{ // interface figée (Chrome/Edge/Android ; sans objet sur Firefox/Safari)
+  let lastUiLog = 0;
+  new PerformanceObserver(list=>{
+    for(const en of list.getEntries()){
+      if(en.duration >= SLOW_UI_LOG_MS && Date.now() - lastUiLog > 10000){
+        lastUiLog = Date.now();
+        logSlow("Interface figée", en.duration, "le navigateur n'a pas répondu pendant ce délai (traitement lourd : décodage HEIC, écriture EXIF, tri…)");
+      }
+    }
+  }).observe({entryTypes: ["longtask"]});
+}catch(e){}
+function openSlowLog(){
+  const ov = document.createElement("div"); ov.className = "modal-overlay show";
+  ov.innerHTML = '<div class="modal"><div class="modal-head"><h2>Journal des lenteurs</h2><button class="modal-close">×</button></div><div class="modal-body"></div></div>';
+  document.body.appendChild(ov);
+  const body = ov.querySelector(".modal-body"), close = ()=> ov.remove();
+  ov.querySelector(".modal-close").onclick = close;
+  ov.addEventListener("click", e=>{ if(e.target === ov) close(); });
+  const render = ()=>{
+    body.textContent = "";
+    const note = document.createElement("p"); note.className = "drive-note";
+    note.textContent = slowLog.length
+      ? `${slowLog.length} lenteur(s) consignée(s) — les plus récentes en haut. Seuls les cas anormalement longs sont notés (fichier > ${SLOW_FILE_LOG_MS/1000} s, interface figée > ${SLOW_UI_LOG_MS/1000} s, catalogue > 1,5 s…).`
+      : "Aucune lenteur consignée pour l'instant. Les cas anormalement longs (import, Drive, catalogue, interface figée…) apparaîtront ici.";
+    body.appendChild(note);
+    if(slowLog.length){
+      const wrap = document.createElement("div"); wrap.style.cssText = "overflow:auto; max-height:55vh; margin:6px 0 10px;";
+      const tbl = document.createElement("table"); tbl.style.cssText = "border-collapse:collapse; font-size:12px; width:100%;";
+      const addRow = (cells, head)=>{
+        const tr = document.createElement("tr");
+        cells.forEach(c=>{ const td = document.createElement(head ? "th" : "td"); td.textContent = c; td.style.cssText = "text-align:left; vertical-align:top; padding:3px 6px; border-bottom:1px solid var(--line);" + (head ? " color:var(--ink-dim);" : ""); tr.appendChild(td); });
+        tbl.appendChild(tr);
+      };
+      addRow(["Quand","Opération","Durée","Détail"], true);
+      for(const e of slowLog.slice().reverse()) addRow([e.t.replace("T"," "), e.op, fmtSlowMs(e.ms), e.detail]);
+      wrap.appendChild(tbl); body.appendChild(wrap);
+    }
+    const bar = document.createElement("div"); bar.style.cssText = "display:flex; gap:6px; flex-wrap:wrap;";
+    const mk = (label, fn)=>{ const b = document.createElement("button"); b.className = "btn"; b.type = "button"; b.textContent = label; b.onclick = fn; bar.appendChild(b); return b; };
+    const asText = ()=> ["Quand\tOpération\tDurée\tDétail"].concat(slowLog.map(e=> [e.t, e.op, fmtSlowMs(e.ms), e.detail].join("\t"))).join("\n");
+    mk("📋 Copier", async ()=>{ try{ await navigator.clipboard.writeText(asText()); toast("Journal copié dans le presse-papiers."); }catch(e){ toast("Copie impossible sur ce navigateur — utilisez « Télécharger (CSV) »."); } });
+    mk("⬇️ Télécharger (CSV)", ()=>{
+      if(!slowLog.length){ toast("Le journal est vide."); return; }
+      const lines = [["date","operation","duree_ms","detail"].join(";")].concat(slowLog.map(e=> [e.t, e.op, e.ms, e.detail].map(csvEscape).join(";")));
+      downloadCsvFile(lines.join("\r\n"), "Imago-journal-des-lenteurs.csv");
+    });
+    mk("🗑️ Effacer", ()=>{
+      if(!slowLog.length) return;
+      if(!confirm("Effacer tout le journal des lenteurs ?")) return;
+      slowLog = []; saveSlowLogNow(); updateSlowLogButton(); render();
+    });
+    body.appendChild(bar);
+  };
+  render();
+}
+document.getElementById("btnSlowLog").addEventListener("click", openSlowLog);
+updateSlowLogButton();
+
 const IMPORT_PRIORITY_COUNT = 50;
 const IMPORT_BACKGROUND_CHUNK = 15;
 /* Nombre de fichiers lus EN PARALLÈLE pendant l'import.
@@ -8955,7 +9692,10 @@ async function runWithConcurrency(items, worker, concurrency){
   async function lane(){
     while(cursor < items.length){
       const i = cursor++;
+      const slowT0 = performance.now();
       await worker(items[i], i);
+      const slowDt = performance.now() - slowT0;
+      if(slowDt > SLOW_FILE_LOG_MS) logSlow("Fichier lent à importer", slowDt, slowFileLabel(items[i]));
       // Pause courte après chaque fichier : laisse le moteur JS l'occasion
       // de garbage-collecter les gros buffers temporaires du fichier qui
       // vient d'être traité (décodage HEIC notamment, très coûteux en
@@ -8998,6 +9738,7 @@ function checkSlowStorage(fileCount, elapsedMs){
   const msPerFile = elapsedMs / fileCount;
   if(msPerFile < SLOW_STORAGE_MS_PER_FILE) return "";
   slowStorageWarningShown = true;
+  logSlow("Lecture des fichiers lente (stockage cloud ?)", msPerFile, `moyenne par fichier sur ${fileCount} fichiers : fichiers probablement non disponibles hors connexion`);
   return ` ⏳ Chargement anormalement lent (~${Math.round(msPerFile)} ms/image en moyenne) : ces fichiers ne sont probablement pas réellement présents sur l'appareil, seulement sauvegardés en ligne (Google Photos avec « Libérer de l'espace » activé, Google Drive sans « disponible hors connexion », Samsung Cloud…). Ouvrez chaque photo dans la Galerie (ou Google Photos) et téléchargez/enregistrez-la sur l'appareil, ou désactivez l'optimisation de stockage dans les réglages de sauvegarde, puis relancez l'import.`;
 }
 
@@ -9384,6 +10125,7 @@ async function importOneFile(file, csvRowByFileName, stats){
         etiquette: existingRow.etiquette || "",
         auteur: existingRow.auteur || defaultAuteur(),
         favori: existingRow.favori === "true",
+        majLe: existingRow.majLe || undefined, // date de la dernière MàJ des métadonnées (voir stampMetaUpdates)
         visagesValides: existingRow.visagesValides === "true" ? true : undefined, // validé dans « Infos » (voir infoFaceEligibility)
         art: existingRow.art === "true",
         concert: existingRow.concert === "true",
@@ -9707,6 +10449,7 @@ function buildOrphanRecordFromCsvRow(row, fileName){
     etiquette: row.etiquette || "",
     auteur: row.auteur || "Philippe",
     favori: row.favori === "true",
+    majLe: row.majLe || undefined,
     visagesValides: row.visagesValides === "true" ? true : undefined,
     art: row.art === "true",
     concert: row.concert === "true",
@@ -9856,6 +10599,7 @@ async function handleFilesSelected(fileList, folderNameOverride, skipCatalogProm
     console.log(`[Imago] Catalogue « ${chosen.name} » : ${parsedCatalog.rows.length} ligne(s), colonne « personnage » ${parsedCatalog.columns.includes("personnage") ? "présente" : "ABSENTE"}, renseignée sur ${nbPers} ligne(s). Colonnes lues : ${parsedCatalog.columns.join(" | ")}`);
     const baseMatch = chosen.name.match(/^(Catalogue-\d+)/i);
     State.catalogFileName = baseMatch ? baseMatch[1] + ".csv" : chosen.name;
+    if(catalogReadMs > 1500) logSlow("Lecture du catalogue", catalogReadMs, `${chosen.name} (${(chosen.size/1024).toFixed(0)} Ko)`);
     if(catalogReadMs > 3000){
       // Assez lent pour valoir la peine d'être signalé même sans attendre la
       // fin de tout l'import (voir checkSlowStorage, basé sur le lot
@@ -9988,6 +10732,7 @@ async function handleFilesSelected(fileList, folderNameOverride, skipCatalogProm
     noPathWarning: folderNameOverride === "Sélection manuelle" };
   const preImportMs = Math.round(performance.now() - preImportStart);
   console.log(`[Imago] Préparation avant la 1ère image (sélection du dossier, catalogue, tri) : ${preImportMs} ms pour ${files.length} fichier(s).`);
+  if(preImportMs > 5000) logSlow("Préparation avant la 1ère image", preImportMs, `sélection du dossier, catalogue, tri — ${files.length} fichier(s)`);
   faceAutoAbort = true; faceAutoStartIdx = State.photos.length; // reconnaissance des visages : seules les photos importées à partir d'ici seront analysées (une passe en cours est interrompue)
   const priorityStart = performance.now();
   await runWithConcurrency(priorityFiles, async (file)=>{
@@ -10340,7 +11085,9 @@ async function reverseGeocode(lat, lon){
     region = a.state;
   }
   const country = a.country || "";
-  return [locality, region, country].filter(Boolean).join(", ");
+  const placeStr = [locality, region, country].filter(Boolean).join(", ");
+  try{ lieuHierRemember(placeStr, {commune:locality, departement:a.county||a.state_district||"", region:a.state||region||"", pays:country}); }catch(e){}
+  return placeStr;
 }
 
 /* Lecture d'un fichier en data URL, avec robustesse renforcée pour Android :
@@ -17891,6 +18638,7 @@ function describeActiveFilters(){
   if(f.auteur) parts.push(`Auteur = ${f.auteur}`);
   if(f.personnage) parts.push(`Personnage = ${f.personnage}`);
   if(f.lieu) parts.push(`Lieu = ${f.lieu}`);
+  if(f.lieux && f.lieux.length) parts.push(`Lieu(x) = ${lieuSummaryText(f.lieux)}`);
   if(f.favori === "oui") parts.push("Favori = Oui");
   if(f.favori === "non") parts.push("Favori = Non");
   if(f.type) parts.push(`Type = ${f.type}`);
@@ -18508,7 +19256,7 @@ document.getElementById("btnSaveAuteur").addEventListener("click", async ()=>{
 /* ---------------------------------------------------------------
    15. CSV — génération automatique, export, import
    --------------------------------------------------------------- */
-const CSV_COLUMNS = ["id","fileName","sousDossier","titre","dateAchat","personnage","lieu","support","etiquette","auteur","favori","art","concert","histoire","partition","corbeille","rotation","albums","filterKey","optique","poids","map","visagesValides"];
+const CSV_COLUMNS = ["id","fileName","sousDossier","titre","dateAchat","personnage","lieu","support","etiquette","auteur","favori","art","concert","histoire","partition","corbeille","rotation","albums","filterKey","optique","poids","map","visagesValides","majLe"];
 /* Titre auto-construit à partir de Lieu + Personnage : AUCUNE ponctuation,
    AUCUN chiffre — uniquement des lettres et des espaces, sans le mot de
    liaison "et". Reste éditable dans la modale Information : si
@@ -18547,7 +19295,32 @@ function csvEscape(v){
   const s = (v===undefined||v===null) ? "" : String(v);
   return /[",;\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
 }
+/* Datation des MàJ de métadonnées (colonne « majLe » du catalogue, « AAAA-MM-JJTHH:MM » heure locale).
+   Aucune des nombreuses fonctions qui modifient une photo (modale Modifier, Infos, reconnaissance des visages, import CSV…)
+   n'a besoin d'être touchée : toutes finissent par reconstruire le CSV (buildCsv / autoBuildCsv). On y compare donc une
+   « signature » des champs qui sont écrits dans l'EXIF (p.majSig) à celle de la fois précédente ; si elle a changé, la photo
+   est datée d'aujourd'hui. La 1re observation d'une photo sert seulement de référence (pas de fausse MàJ au chargement).
+   Les photos modifiées AVANT la mise en place de cette fonction n'ont pas de date : elles ne sont pas « récentes ». */
+function metaSigFields(){ return ["optique","lieu","map","auteur","personnage","titre","dateAchat","favori","art","concert"]; }
+function metaSignature(p){ return metaSigFields().map(f=> p[f]===undefined || p[f]===null ? "" : String(p[f])).join("\u0001"); }
+function stampMetaUpdates(){
+  const changed = [];
+  let now = "";
+  for(const p of State.photos){
+    const sig = metaSignature(p);
+    if(p.majSig === undefined){ p.majSig = sig; continue; } // référence
+    if(p.majSig === sig) continue;
+    p.majSig = sig;
+    p.majLe = now || (now = localDateTimeFromTimestamp(Date.now()));
+    changed.push(p);
+  }
+  if(changed.length){ // date conservée dans IndexedDB (idbPut garde l'image complète déjà stockée)
+    (async ()=>{ for(const p of changed){ try{ await idbPut("photos", p); }catch(e){} } })();
+  }
+  return changed.length;
+}
 function buildCsv(){
+  stampMetaUpdates();
   const rows = [CSV_COLUMNS.join(";")];
   State.photos.forEach(p=>{
     rows.push(CSV_COLUMNS.map(c=>{
@@ -18833,7 +19606,7 @@ async function getExportTargetDir(rootHandle, parts, cache){
   cache.set(key, dir);
   return dir;
 }
-async function exportAllPhotosAsZip(targets, btn){
+async function exportAllPhotosAsZip(targets, btn, zipName = "Imago-export.zip"){
   try{
     await ensureJSZipLoaded();
   }catch(e){
@@ -18858,10 +19631,10 @@ async function exportAllPhotosAsZip(targets, btn){
   const blob = await zip.generateAsync({type:"blob"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "Imago-export.zip";
+  a.download = zipName;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=> URL.revokeObjectURL(a.href), 30000);
-  toast(`✅ ${targets.length-failed} photo(s) exportée(s) dans « Imago-export.zip ».` + (failed ? ` ⚠️ ${failed} introuvable(s) — voir la console.` : ""));
+  toast(`✅ ${targets.length-failed} photo(s) exportée(s) dans « ${zipName} ».` + (failed ? ` ⚠️ ${failed} introuvable(s) — voir la console.` : ""));
 }
 document.getElementById("btnExportAllPhotos").addEventListener("click", async ()=>{
   const targets = State.photos.filter(p=> !p.isVideo && p.hasFullImage);
@@ -18918,6 +19691,100 @@ document.getElementById("btnExportAllPhotos").addEventListener("click", async ()
   }
 });
 
+/* -----------------------------------------------------------------
+   « Sauver les métadonnées des 30 dernières MàJ » : cumule, sur les seules photos dont les métadonnées ont été mises à jour
+   il y a moins de 31 jours (colonne « majLe », voir stampMetaUpdates), le travail de « Reporter Caméra/Lieu/Map dans l'EXIF »
+   (écriture dans le JPEG conservé dans IndexedDB) puis de « Sauver les métadonnées de toutes les photos » (copie dans un
+   dossier choisi, ou .zip). Le dossier est demandé AVANT tout traitement : le sélecteur exige un geste utilisateur récent. */
+const RECENT_UPDATE_DAYS = 31;
+const LABEL_EXPORT_RECENT = document.getElementById("btnExportRecent").textContent;
+function recentUpdateTargets(){
+  const limit = Date.now() - RECENT_UPDATE_DAYS * 86400000;
+  return State.photos.filter(p=> !p.isVideo && p.hasFullImage && p.majLe && Date.parse(p.majLe) >= limit);
+}
+// Même écriture que la boucle de « Reporter Caméra/Lieu/Map dans l'EXIF » ; renvoie true si le fichier a été modifié.
+async function writeExifIntoStoredPhoto(p){
+  const original = await getFullDataUrl(p);
+  if(!original) throw new Error("image introuvable (ni en mémoire, ni dans IndexedDB)");
+  const updated = await writeMetadataIntoJpegDataUrl(original, {
+    cameraModel: p.optique, lieu: p.lieu, mapField: p.map, auteur: p.auteur, personnage: p.personnage, motsCles: p.titre, dateAchat: p.dateAchat, favori: p.favori, art: p.art, concert: p.concert
+  });
+  if(updated === original) return false;
+  p.poids = Math.round((updated.length * 0.75) / 1024);
+  p.sizeBytes = Math.round(updated.length * 0.75);
+  p.thumbDataUrl = await makeThumbnail(updated);
+  const rec = (await idbGet("photos", p.id)) || {...p};
+  Object.assign(rec, p, {dataUrl: updated});
+  await idbPut("photos", rec);
+  cacheFullImage(p.id, updated);
+  return true;
+}
+document.getElementById("btnExportRecent").addEventListener("click", async ()=>{
+  stampMetaUpdates(); // une modification pas encore datée est prise en compte
+  const targets = recentUpdateTargets();
+  if(!targets.length){
+    toast(`Aucune photo dont les métadonnées ont été mises à jour ces ${RECENT_UPDATE_DAYS} derniers jours. (Les MàJ sont datées à partir de la mise en place de cette fonction : modifiez une photo, puis réessayez.)`, 9000);
+    return;
+  }
+  const btn = document.getElementById("btnExportRecent");
+  const resetLabel = ()=>{ btn.disabled = false; btn.textContent = LABEL_EXPORT_RECENT; };
+  let dirHandle = null;
+  if(typeof window.showDirectoryPicker === "function"){
+    try{
+      dirHandle = await window.showDirectoryPicker({ id: "imago-export-recent", mode: "readwrite" });
+    }catch(e){
+      if(e && e.name === "AbortError") return; // annulé par l'utilisateur
+      toast(`⚠️ Dossier inaccessible (${(e&&e.message)||e}) — export en .zip à la place.`);
+    }
+  }
+  const t0 = performance.now();
+  btn.disabled = true;
+  btn.classList.remove("done");
+  // 1) EXIF
+  let done = 0, exifChanged = 0, exifFailed = 0;
+  btn.textContent = `🖊️ Écriture EXIF… (0/${targets.length})`;
+  for(const p of targets){
+    try{ if(await writeExifIntoStoredPhoto(p)) exifChanged++; }
+    catch(e){ exifFailed++; console.warn(`[Imago] Écriture EXIF impossible pour "${p.fileName}" :`, e); }
+    done++;
+    btn.textContent = `🖊️ Écriture EXIF… (${done}/${targets.length})`;
+    await delay(30);
+  }
+  renderGrid();
+  autoBuildCsv();
+  // 2) Copie des photos concernées
+  if(dirHandle){
+    const dirCache = new Map();
+    let copied = 0, failed = 0;
+    done = 0;
+    for(const p of targets){
+      try{
+        const full = await getPhotoDataUrlForExport(p);
+        if(!full) throw new Error("image introuvable (ni en mémoire, ni dans IndexedDB)");
+        const targetDir = await getExportTargetDir(dirHandle, exportSubdirParts(p, dirHandle.name), dirCache);
+        await writeFileToLocalDirectory(targetDir, p.fileName || `photo_${done+1}.jpg`, dataURLtoBlob(full));
+        copied++;
+      }catch(e){
+        failed++;
+        console.warn(`[Imago] Export impossible pour "${p.fileName}" :`, e);
+      }
+      done++;
+      btn.textContent = `📤 Copie vers « ${dirHandle.name} »… (${done}/${targets.length})`;
+      await delay(20);
+    }
+    finalizeExportBake();
+    resetLabel();
+    btn.classList.toggle("done", copied > 0);
+    toast(`✅ ${exifChanged} photo(s) mise(s) à jour dans l'EXIF, ${copied} copiée(s) vers « ${dirHandle.name} » (sur ${targets.length} MàJ récentes).` + ((failed || exifFailed) ? ` ⚠️ ${failed + exifFailed} échec(s) — voir la console.` : ""), 9000);
+  } else {
+    await exportAllPhotosAsZip(targets, btn, "Imago-export-MaJ-recentes.zip");
+    resetLabel();
+    btn.classList.add("done");
+  }
+  const totalMs = performance.now() - t0;
+  if(totalMs > 60000) logSlow("Sauver les MàJ récentes", totalMs, `${targets.length} photo(s)`);
+});
+
 async function mergeCsvIntoCatalog(text){
   const lines = text.split(/\r?\n/).filter(l=>l.trim().length);
   if(lines.length<2) return toast("Fichier CSV vide.");
@@ -18943,6 +19810,7 @@ async function mergeCsvIntoCatalog(text){
     rec.etiquette = row.etiquette || "";
     rec.auteur = row.auteur || "Philippe";
     rec.favori = row.favori === "true";
+    if(row.majLe && !(rec.majLe && String(rec.majLe) > String(row.majLe))) rec.majLe = row.majLe; // on garde la date la plus récente
     if(row.visagesValides === "true") rec.visagesValides = true; // union : une validation n'est jamais perdue par un rechargement
     rec.art = row.art === "true";
     rec.concert = row.concert === "true";
@@ -19362,6 +20230,7 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
           localStorage.setItem("imago_drive_file_id", x.id);
           setDriveBtnState("btnDriveLoad","lblDriveLoad", true, "Chargé");
           markCsvClean();
+          lieuxDriveSyncQuiet();   // récupère les corrections de lieux faites sur d'autres appareils
           close();
           // Les images référencées sont cherchées dans le dossier de ce CSV : récupérées à la demande, et les
           // GALLERY_INITIAL_BATCH premières présentes sur Drive sont téléchargées en arrière-plan.
@@ -19448,6 +20317,7 @@ async function saveCsvToDrive(targetFolderId){
     localStorage.setItem("imago_drive_file_id", data.id);
   }
   markCsvClean();
+  lieuxDriveSyncQuiet();   // les corrections de lieux voyagent avec le catalogue
   return data;
 }
 /* ---------------------------------------------------------------
