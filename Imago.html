@@ -2012,7 +2012,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <select id="mapProviderSelect"></select>
       <div id="mapProviderHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div>
       <div id="mapCacheHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div>
-      <button class="btn" id="btnClearMapCache" type="button" style="width:100%; margin-top:6px;" title="Efface les fonds de carte mémorisés sur cet appareil (les lieux déjà localisés sont conservés). Ils se rechargeront au fil des consultations, en ligne.">🗑️ Vider le cache des cartes</button></div>
+      <button class="btn" id="btnClearMapCache" type="button" style="width:100%; margin-top:6px;" title="Efface les fonds de carte mémorisés sur cet appareil (les lieux déjà localisés sont conservés). Ils se rechargeront au fil des consultations, en ligne.">🗑️ Vider le cache des cartes</button>
+      <button class="btn" id="btnMapsDriveSync" type="button" style="width:100%; margin-top:6px;" title="Partage le cache des cartes (fonds de carte consultés + lieux localisés) entre vos appareils via Drive › Imago-Prive › Imago-Cartes (= G:\Mon Drive\Imago-Prive\Imago-Cartes avec Drive pour ordinateur). Chaque appareil envoie ses nouvelles tuiles et récupère celles des autres ; rien n'est jamais supprimé.">☁️ Synchroniser les cartes avec Drive</button>
+      <div id="mapSyncHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div></div>
     <div class="search-field"><label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="noZoomChk" style="width:auto; margin-top:2px;"> Ne pas zoomer l'affichage (ignore l'échelle des préréglages)</label></div>
     <button class="btn" id="layoutRescueBtn" type="button" style="width:100%;" title="Remet l'affichage à 100 % avec la barre du haut en icônes seules">↺ Retrouver IMAGO en entier</button>
     <button class="btn" id="btnSlowLog" type="button" style="width:100%; margin-top:6px;" title="Liste ce qui a été anormalement long (import, Drive, lecture du catalogue, interface figée…), avec la date et la durée">⏱️ Journal des lenteurs (0)</button>
@@ -12035,6 +12037,183 @@ async function mountInfoMap(p){
     try{ await mapDbReq("tiles", "readwrite", os=> os.clear()); mapCacheBytes = 0; toast("Cache des cartes vidé."); }
     catch(e){ toast("Impossible de vider le cache des cartes : " + ((e && e.message) || e)); }
     refreshMapCacheHint();
+  });
+})();
+
+/* ===================================================================
+   Partage du cache des cartes entre appareils (PC, tablette, smartphone) via Drive.
+   IndexedDB vit dans le profil du navigateur et ne peut pas être placé dans un dossier choisi : le partage passe donc par des
+   FICHIERS rangés dans Drive › Imago-Prive › Imago-Cartes (= G:\Mon Drive\Imago-Prive\Imago-Cartes avec Drive pour ordinateur),
+   à côté de Imago-Visages.json, hors d'IMAGINES (jamais partagé avec le partenaire).
+   - « Imago-Lieux-Localises.json » : lieux déjà localisés (fusion sans perte).
+   - « tuiles-<appareil>-<date>-<n>.pack » : paquets de tuiles (≤ 20 Mo), JAMAIS modifiés après envoi. Chaque appareil envoie les
+     tuiles qu'il a lui-même téléchargées depuis le dernier envoi et importe les paquets des autres (une tuile déjà présente
+     n'est pas écrasée). Rien n'est supprimé sur Drive ; les tuiles reçues ne sont pas renvoyées (drapeau src:"drive").
+   Format d'un paquet : « IMGMAP1\n », longueur d'en-tête (uint32), en-tête JSON {v, tiles:[{k,t,n,m}]}, puis les images bout à bout. */
+const MAP_DRIVE_SUBFOLDER = "Imago-Cartes", MAP_DRIVE_GEO_FILE = "Imago-Lieux-Localises.json";
+const MAP_PACK_MAX_BYTES = 20 * 1048576, MAP_SYNC_CONFIRM_MB = 40, MAP_PACK_MAGIC = "IMGMAP1\n";
+function mapSyncDeviceId(){
+  let d = "";
+  try{ d = localStorage.getItem("imago_maps_device") || ""; if(!d){ d = Math.random().toString(36).slice(2, 8); localStorage.setItem("imago_maps_device", d); } }catch(e){}
+  return d || "appareil";
+}
+function mapSyncImported(){ try{ return new Set(JSON.parse(localStorage.getItem("imago_maps_imported") || "[]")); }catch(e){ return new Set(); } }
+function mapSyncSaveImported(set){ try{ localStorage.setItem("imago_maps_imported", JSON.stringify([...set])); }catch(e){} }
+async function mapPackBuild(items){ // items : [{k, t, blob}]
+  const header = new TextEncoder().encode(JSON.stringify({v: 1, tiles: items.map(i=> ({k: i.k, t: i.t, n: i.blob.size, m: i.blob.type || "image/png"}))}));
+  const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, header.length, true);
+  return new Blob([MAP_PACK_MAGIC, len, header, ...items.map(i=> i.blob)], {type: "application/octet-stream"});
+}
+async function mapPackParse(blob){
+  const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+  if(new TextDecoder().decode(head.slice(0, 8)) !== MAP_PACK_MAGIC) throw new Error("paquet de cartes illisible");
+  const hl = new DataView(head.buffer, head.byteOffset).getUint32(8, true);
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(await blob.slice(12, 12 + hl).arrayBuffer())));
+  let off = 12 + hl; const out = [];
+  for(const t of meta.tiles){ out.push({k: t.k, t: t.t, blob: blob.slice(off, off + t.n, t.m)}); off += t.n; }
+  return out;
+}
+// Insère les entrées absentes (une transaction) ; une clé déjà présente n'est pas écrasée. Renvoie le nombre d'ajouts.
+function mapDbAddMany(store, entries){
+  return mapDb().then(db=> new Promise((res, rej)=>{
+    const tx = db.transaction(store, "readwrite"), os = tx.objectStore(store);
+    let added = 0;
+    for(const [k, v] of entries){
+      const rq = os.add(v, k);
+      rq.onsuccess = ()=> added++;
+      rq.onerror = e=>{ e.preventDefault(); e.stopPropagation(); }; // clé déjà présente : on garde la tuile locale
+    }
+    tx.oncomplete = ()=> res(added);
+    tx.onerror = tx.onabort = ()=> rej(tx.error);
+  }));
+}
+async function ensureMapsDriveFolder(){
+  const cached = localStorage.getItem("imago_drive_maps_folder");
+  if(cached && await driveFileStillExists(cached)) return cached;
+  const prive = await ensurePriveFolder();
+  const q = encodeURIComponent(`name='${MAP_DRIVE_SUBFOLDER}' and mimeType='application/vnd.google-apps.folder' and '${prive}' in parents and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&orderBy=createdTime&pageSize=1`)).json();
+  let id = j.files && j.files[0] && j.files[0].id;
+  if(!id){
+    const c = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?fields=id`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name: MAP_DRIVE_SUBFOLDER, mimeType: "application/vnd.google-apps.folder", parents: [prive]})})).json();
+    id = c.id;
+  }
+  try{ localStorage.setItem("imago_drive_maps_folder", id); }catch(e){}
+  return id;
+}
+async function mapsDriveListPacks(folderId){
+  const out = []; let pageToken = "";
+  do{
+    const q = encodeURIComponent(`'${folderId}' in parents and trashed=false and name contains 'tuiles-'`);
+    const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,size)&pageSize=200` + (pageToken ? "&pageToken=" + encodeURIComponent(pageToken) : ""))).json();
+    out.push(...(j.files || [])); pageToken = j.nextPageToken || "";
+  }while(pageToken);
+  return out;
+}
+async function mapsSyncGeoWithDrive(folderId){
+  const q = encodeURIComponent(`'${folderId}' in parents and trashed=false and name='${MAP_DRIVE_GEO_FILE}'`);
+  const found = ((await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,modifiedTime)&pageSize=10`)).json()).files || [])
+    .sort((a, b)=> String(b.modifiedTime).localeCompare(String(a.modifiedTime)));
+  const db = await mapDb();
+  const local = await new Promise(res=>{ // lieux localisés de cet appareil (hors « introuvable » et hors adresses « rev: »)
+    const m = {};
+    const rq = db.transaction("geo", "readonly").objectStore("geo").openCursor();
+    rq.onsuccess = ()=>{ const c = rq.result; if(c){ const v = c.value; if(v && !v.miss && Number.isFinite(v.lat) && Number.isFinite(v.lon) && String(c.key).indexOf("rev:") !== 0) m[c.key] = v; c.continue(); } else res(m); };
+    rq.onerror = ()=> res(m);
+  });
+  let added = 0;
+  for(const f of found){ // plusieurs fichiers du même nom (rare) : tous fusionnés
+    let o = null;
+    try{ o = JSON.parse(await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).text()); }catch(e){ o = null; }
+    if(!o || o.v !== 1 || !o.geo || typeof o.geo !== "object") throw new Error("le fichier « " + MAP_DRIVE_GEO_FILE + " » de Drive est illisible : rien n'a été modifié, ni sur Drive ni ici");
+    for(const [k, r] of Object.entries(o.geo)){
+      if(local[k] || !r || !Number.isFinite(r.lat) || !Number.isFinite(r.lon) || Math.abs(r.lat) > 90 || Math.abs(r.lon) > 180) continue;
+      local[k] = {lat: r.lat, lon: r.lon, t: r.t || Date.now()};
+      await mapDbPut("geo", k, local[k]); added++;
+    }
+  }
+  const total = Object.keys(local).length;
+  if(total) await uploadOrUpdateToDriveFolder({fileId: found[0] && found[0].id, name: MAP_DRIVE_GEO_FILE, mimeType: "application/json", folderId,
+    content: JSON.stringify({v: 1, app: "Imago", savedAt: new Date().toISOString(), geo: local})});
+  return {added, total};
+}
+async function mapsPullPacks(folderId, status){
+  const imported = mapSyncImported();
+  const packs = (await mapsDriveListPacks(folderId)).filter(f=> !imported.has(f.id));
+  if(!packs.length) return {packs: 0, tilesAdded: 0, skipped: false};
+  const mb = packs.reduce((a, f)=> a + Number(f.size || 0), 0) / 1048576;
+  if(mb > MAP_SYNC_CONFIRM_MB && !confirm(`${packs.length} fichier(s) de cartes (${mb.toFixed(0)} Mo) sont à télécharger depuis Drive.\nSur smartphone, privilégiez le Wi-Fi.\n\nContinuer ?`)) return {packs: 0, tilesAdded: 0, skipped: true};
+  let tilesAdded = 0, i = 0;
+  for(const f of packs){
+    status(`Réception ${++i}/${packs.length}…`);
+    const blob = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).blob();
+    let tiles = [];
+    try{ tiles = await mapPackParse(blob); }catch(e){ console.warn("[Imago] Paquet de cartes ignoré :", f.name, e); }
+    if(tiles.length) tilesAdded += await mapDbAddMany("tiles", tiles.map(t=> [t.k, {blob: t.blob, t: Date.now(), size: t.blob.size, src: "drive"}]));
+    imported.add(f.id); mapSyncSaveImported(imported); // paquet traité : jamais retéléchargé
+  }
+  try{ mapCacheBytes = (await mapCacheScan()).bytes; if(mapCacheBytes > MAP_CACHE_MAX_MB * 1048576) mapCacheTrim(); }catch(e){}
+  return {packs: packs.length, tilesAdded, skipped: false};
+}
+async function mapsPushNewTiles(folderId, status){
+  const last = Number(localStorage.getItem("imago_maps_last_push") || 0);
+  const db = await mapDb();
+  const items = await new Promise(res=>{ // tuiles téléchargées PAR CET APPAREIL depuis le dernier envoi
+    const out = [];
+    const rq = db.transaction("tiles", "readonly").objectStore("tiles").index("t").openCursor(IDBKeyRange.lowerBound(last, true));
+    rq.onsuccess = ()=>{ const c = rq.result; if(c){ const v = c.value; if(!v.src && v.blob) out.push({k: c.primaryKey, t: v.t, blob: v.blob}); c.continue(); } else res(out); };
+    rq.onerror = ()=> res(out);
+  });
+  if(!items.length) return {tiles: 0, packs: 0};
+  const groups = []; let cur = [], curBytes = 0;
+  for(const it of items){
+    if(cur.length && curBytes + it.blob.size > MAP_PACK_MAX_BYTES){ groups.push(cur); cur = []; curBytes = 0; }
+    cur.push(it); curBytes += it.blob.size;
+  }
+  if(cur.length) groups.push(cur);
+  const imported = mapSyncImported(), stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12);
+  let tiles = 0, n = 0;
+  for(const g of groups){
+    status(`Envoi ${++n}/${groups.length}…`);
+    const pack = await mapPackBuild(g);
+    const up = await driveResumableUpload(pack, {name: `tuiles-${mapSyncDeviceId()}-${stamp}-${n}.pack`, parentId: folderId, mimeType: "application/octet-stream"});
+    imported.add(up.id); mapSyncSaveImported(imported); // notre propre paquet : inutile de le réimporter
+    try{ localStorage.setItem("imago_maps_last_push", String(Math.max(...g.map(i=> i.t)))); }catch(e){}
+    tiles += g.length;
+  }
+  return {tiles, packs: groups.length};
+}
+async function mapsDriveSync(status){
+  if(!State.drive.token) throw new Error("Connectez-vous d'abord à Drive (menu ☰ → Connecter à Drive).");
+  status("Dossier Drive…");
+  const folderId = await ensureMapsDriveFolder();
+  status("Lieux…");
+  const geo = await mapsSyncGeoWithDrive(folderId);
+  const pull = await mapsPullPacks(folderId, status);
+  const push = await mapsPushNewTiles(folderId, status);
+  try{ localStorage.setItem("imago_maps_last_sync", new Date().toISOString()); }catch(e){}
+  return {geo, pull, push};
+}
+function updateMapSyncHint(){
+  const el = document.getElementById("mapSyncHint");
+  if(!el) return;
+  let last = ""; try{ last = localStorage.getItem("imago_maps_last_sync") || ""; }catch(e){}
+  el.textContent = "Dossier Drive : Imago-Prive › Imago-Cartes. " + (last ? "Dernière synchronisation : " + new Date(last).toLocaleString("fr-FR") + "." : "Pas encore synchronisé sur cet appareil.");
+}
+(function initMapsDriveSync(){
+  const btn = document.getElementById("btnMapsDriveSync");
+  if(!btn) return;
+  updateMapSyncHint();
+  btn.addEventListener("click", async ()=>{
+    const label = btn.textContent;
+    btn.disabled = true;
+    const status = t=>{ btn.textContent = "☁️ " + t; };
+    try{
+      const r = await mapsDriveSync(status);
+      toast(`☁️ Cartes synchronisées avec Drive : ${r.pull.tilesAdded} tuile(s) reçue(s), ${r.push.tiles} envoyée(s), ${r.geo.total} lieu(x) localisé(s)` + (r.geo.added ? ` (dont ${r.geo.added} reçu(s))` : "") + (r.pull.skipped ? ". Réception annulée (gros volume)." : "."), 7000);
+    }catch(e){ toast("Synchronisation des cartes impossible : " + ((e && e.message) || e), 8000); console.warn("[Imago] Synchro des cartes :", e); }
+    finally{ btn.disabled = false; btn.textContent = label; refreshMapCacheHint(); updateMapSyncHint(); }
   });
 })();
 
