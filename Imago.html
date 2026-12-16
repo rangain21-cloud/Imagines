@@ -20480,6 +20480,14 @@ function stampMetaUpdates(){
   }
   return changed.length;
 }
+/* Référence « avant modification » : une photo qui n'a pas encore de signature (session reprise depuis IndexedDB, photos chargées
+   avant cette fonction…) en reçoit une AVANT toute action de l'utilisateur. Les écouteurs sont en phase de capture : ils
+   s'exécutent avant les gestionnaires des boutons / modales qui modifient la photo. Sans cela, la 1re modification serait prise
+   pour la valeur de départ et jamais datée. */
+function ensureMetaBaselines(){
+  for(const p of State.photos){ if(p.majSig === undefined) p.majSig = metaSignature(p); }
+}
+["pointerdown", "keydown", "touchstart"].forEach(ev=> document.addEventListener(ev, ensureMetaBaselines, true));
 function buildCsv(){
   stampMetaUpdates();
   const rows = [CSV_COLUMNS.join(";")];
@@ -20882,10 +20890,25 @@ async function writeExifIntoStoredPhoto(p){
 }
 document.getElementById("btnExportRecent").addEventListener("click", async ()=>{
   stampMetaUpdates(); // une modification pas encore datée est prise en compte
-  const targets = recentUpdateTargets();
+  let targets = recentUpdateTargets();
   if(!targets.length){
-    toast(`Aucune photo dont les métadonnées ont été mises à jour ces ${RECENT_UPDATE_DAYS} derniers jours. (Les MàJ sont datées à partir de la mise en place de cette fonction : modifiez une photo, puis réessayez.)`, 9000);
-    return;
+    const limit = Date.now() - RECENT_UPDATE_DAYS * 86400000;
+    const unusable = State.photos.filter(p=> p.majLe && Date.parse(p.majLe) >= limit && (p.isVideo || !p.hasFullImage)).length;
+    const sel = getSelected();
+    // Récupération : une modification faite avant la correction de la datation n'a pas de date. On propose de dater la photo sélectionnée.
+    if(sel && !sel.isVideo && sel.hasFullImage && confirm(`Aucune mise à jour récente n'est datée.\n\nDater la photo sélectionnée « ${sel.fileName || sel.titre || sel.id} » comme mise à jour aujourd'hui et la traiter ?`)){
+      sel.majLe = localDateTimeFromTimestamp(Date.now());
+      sel.majSig = metaSignature(sel);
+      try{ await idbPut("photos", sel); }catch(e){}
+      autoBuildCsv();
+      targets = recentUpdateTargets();
+    }
+    if(!targets.length){
+      toast(unusable
+        ? `${unusable} photo(s) mise(s) à jour récemment, mais sans image complète disponible (vidéo ou image non chargée) : non traitables.`
+        : `Aucune photo dont les métadonnées ont été mises à jour ces ${RECENT_UPDATE_DAYS} derniers jours. (Une modification faite avant cette correction n'est pas datée : sélectionnez la photo puis relancez le bouton, ou modifiez-la de nouveau.)`, 10000);
+      return;
+    }
   }
   const btn = document.getElementById("btnExportRecent");
   const resetLabel = ()=>{ btn.disabled = false; btn.textContent = LABEL_EXPORT_RECENT; };
