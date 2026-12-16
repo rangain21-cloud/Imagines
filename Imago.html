@@ -5474,7 +5474,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
    0. Mini-wrapper IndexedDB (promesses) — pas de bibliothèque externe
    --------------------------------------------------------------- */
 const DB_NAME = "ImagoDB";
-const DB_VERSION = 1;
+const DB_VERSION = 2; // v2 : ajout du magasin « photosLite » (fiches SANS image complète, pour un démarrage rapide)
 let dbPromise = null;
 
 function openDB(){
@@ -5490,6 +5490,7 @@ function openDB(){
       if(!db.objectStoreNames.contains("albums")) db.createObjectStore("albums", {keyPath:"id"});
       if(!db.objectStoreNames.contains("auteurs")) db.createObjectStore("auteurs", {keyPath:"id"});
       if(!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", {keyPath:"key"});
+      if(!db.objectStoreNames.contains("photosLite")) db.createObjectStore("photosLite", {keyPath:"id"});
     };
     req.onsuccess = (e)=> resolve(e.target.result);
     req.onerror = (e)=> reject(e.target.error);
@@ -5531,20 +5532,44 @@ async function idbGet(store, key){
    remonté toutes les images complètes d'un coup — exactement le pic
    mémoire que le chantier "miniatures" cherche à éviter (reprise après
    plantage avec des dizaines de milliers de photos). */
-async function idbAllPhotosLight(){
+/* Fiches « légères » de toutes les photos (métadonnées + miniature, SANS l'image complète).
+   Avant : un curseur sur « photos » — or IndexedDB désérialise l'enregistrement ENTIER à chaque pas, image complète (base64) comprise,
+   avant même que le code ne la mette à null : pour 3 750 photos, des gigaoctets lus et copiés en mémoire à chaque démarrage, très
+   lent sur smartphone. Maintenant : le magasin « photosLite » (voir idbPut / idbDelete / idbClear) ne contient que les fiches allégées ;
+   sa lecture est quasi immédiate. Il est vérifié contre « photos » par les seules CLÉS (getAllKeys ne charge pas les images) ; s'il est
+   absent ou désynchronisé (1er démarrage après mise à jour, ancienne base), il est reconstruit UNE FOIS, puis tout est rapide. */
+async function rebuildPhotosLite(){
   const db = await openDB();
   return new Promise((res, rej)=>{
+    const tx = db.transaction(["photos", "photosLite"], "readwrite");
+    const lite = tx.objectStore("photosLite");
+    lite.clear();
     const out = [];
-    const req = db.transaction("photos", "readonly").objectStore("photos").openCursor();
-    req.onsuccess = ()=>{
-      const cur = req.result;
-      if(!cur){ res(out); return; }
-      const rec = cur.value;
-      out.push(rec.hasFullImage ? {...rec, dataUrl: null} : rec);
-      cur.continue();
+    const rq = tx.objectStore("photos").openCursor();
+    rq.onsuccess = ()=>{
+      const c = rq.result;
+      if(!c) return;
+      const rec = c.value, l = rec.hasFullImage ? {...rec, dataUrl: null} : rec;
+      lite.put(l); out.push(l);
+      c.continue();
     };
-    req.onerror = ()=> rej(req.error);
+    tx.oncomplete = ()=> res(out);
+    tx.onerror = tx.onabort = ()=> rej(tx.error);
   });
+}
+async function idbAllPhotosLight(){
+  const db = await openDB();
+  const keysOf = store=> new Promise((res, rej)=>{
+    const r = db.transaction(store, "readonly").objectStore(store).getAllKeys();
+    r.onsuccess = ()=> res(r.result || []);
+    r.onerror = ()=> rej(r.error);
+  });
+  const [kp, kl] = await Promise.all([keysOf("photos"), keysOf("photosLite")]);
+  let same = kp.length === kl.length;
+  if(same){ const sl = new Set(kl); for(const k of kp){ if(!sl.has(k)){ same = false; break; } } }
+  if(same) return idbAll("photosLite");
+  if(kp.length){ try{ toast("Préparation des miniatures pour un démarrage plus rapide (une seule fois)…", 6000); }catch(e){} }
+  return rebuildPhotosLite();
 }
 async function idbCount(store){
   const db = await openDB();
@@ -5566,7 +5591,7 @@ async function idbCount(store){
 async function idbPut(store, value){
   const db = await openDB();
   return new Promise((res, rej)=>{
-    const tx = db.transaction(store, "readwrite");
+    const tx = db.transaction(store === "photos" ? ["photos", "photosLite"] : store, "readwrite");
     const os = tx.objectStore(store);
     if(store === "photos" && value && value.hasFullImage && !value.dataUrl){
       const g = os.get(value.id);
@@ -5577,6 +5602,7 @@ async function idbPut(store, value){
     } else {
       os.put(value);
     }
+    if(store === "photos" && value) tx.objectStore("photosLite").put(value.hasFullImage ? {...value, dataUrl: null} : value); // fiche allégée miroir
     tx.oncomplete = ()=> res(value);
     tx.onerror = ()=> rej(tx.error);
   });
@@ -5584,8 +5610,9 @@ async function idbPut(store, value){
 async function idbDelete(store, key){
   const db = await openDB();
   return new Promise((res, rej)=>{
-    const tx = db.transaction(store, "readwrite");
+    const tx = db.transaction(store === "photos" ? ["photos", "photosLite"] : store, "readwrite");
     tx.objectStore(store).delete(key);
+    if(store === "photos") tx.objectStore("photosLite").delete(key);
     tx.oncomplete = ()=> res(true);
     tx.onerror = ()=> rej(tx.error);
   });
@@ -5593,8 +5620,9 @@ async function idbDelete(store, key){
 async function idbClear(store){
   const db = await openDB();
   return new Promise((res, rej)=>{
-    const tx = db.transaction(store, "readwrite");
+    const tx = db.transaction(store === "photos" ? ["photos", "photosLite"] : store, "readwrite");
     tx.objectStore(store).clear();
+    if(store === "photos") tx.objectStore("photosLite").clear();
     tx.oncomplete = ()=> res(true);
     tx.onerror = ()=> rej(tx.error);
   });
@@ -5828,8 +5856,9 @@ async function loadAll(){
 async function clearPhotosStore(){
   const db = await openDB();
   return new Promise((res)=>{
-    const tx = db.transaction("photos", "readwrite");
+    const tx = db.transaction(["photos", "photosLite"], "readwrite");
     tx.objectStore("photos").clear();
+    tx.objectStore("photosLite").clear();
     tx.oncomplete = ()=> res(true);
     tx.onerror = ()=> res(false);
   });
