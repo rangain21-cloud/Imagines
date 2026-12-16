@@ -1856,6 +1856,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
 .info-map-msg{ padding:14px; font-size:12px; line-height:1.4; color:#5f6368; }
 .imago-pin{ background:none; border:0; }
 .imago-tile-missing{ background:#dfe2e6; }
+.imago-popup{ color:#202124; font:13px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; min-width:190px; }
+.imago-popup b{ display:block; font-size:14px; margin-bottom:2px; }
+.imago-popup .ip-addr{ color:#3c4043; margin-bottom:4px; }
+.imago-popup .ip-sub{ color:#5f6368; font-size:12px; }
+.imago-popup a{ color:#1a73e8; text-decoration:none; font-weight:600; }
+.leaflet-popup-content{ margin:10px 12px; }
 </style>
 </head>
 <body>
@@ -11797,6 +11803,8 @@ function mapDbReq(store, mode, fn){
 }
 const mapDbGet = (store, key)=> mapDbReq(store, "readonly", os=> os.get(key));
 const mapDbPut = (store, key, val)=> mapDbReq(store, "readwrite", os=> os.put(val, key));
+// Diagnostic de la session (affiché dans Agencement) : tuiles mémorisées / affichées sans mémorisation, et dernière cause d'échec
+const mapDiag = {stored: 0, direct: 0, lastErr: ""};
 
 /* ---- Cache des tuiles : plafond MAP_CACHE_MAX_MB, les plus anciennes sont effacées d'abord ---- */
 let mapCacheBytes = null, mapScanPromise = null, mapTrimming = false, mapPersistAsked = false;
@@ -11829,13 +11837,14 @@ async function mapCacheTrim(){
 async function mapTileStore(key, blob){
   try{
     await mapDbPut("tiles", key, {blob, t: Date.now(), size: blob.size});
+    mapDiag.stored++;
     if(mapCacheBytes === null){
       if(!mapScanPromise) mapScanPromise = mapCacheScan().then(st=>{ mapCacheBytes = st.bytes; });
       await mapScanPromise;
     } else mapCacheBytes += blob.size;
     if(mapCacheBytes > MAP_CACHE_MAX_MB * 1048576) mapCacheTrim();
     if(!mapPersistAsked){ mapPersistAsked = true; try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{}); }catch(e){} } // demande de ne pas effacer le cache en cas de manque de place
-  }catch(e){ /* cache indisponible (mode privé, quota…) : la carte s'affiche quand même */ }
+  }catch(e){ mapDiag.lastErr = "écriture dans IndexedDB impossible : " + ((e && e.message) || e); /* cache indisponible (mode privé, quota…) : la carte s'affiche quand même */ }
 }
 async function refreshMapCacheHint(){
   const el = document.getElementById("mapCacheHint");
@@ -11843,7 +11852,9 @@ async function refreshMapCacheHint(){
   try{
     const st = await mapCacheScan();
     mapCacheBytes = st.bytes;
-    el.textContent = `Cache des cartes : ${st.count} tuile(s), ${(st.bytes / 1048576).toFixed(1)} Mo (maximum ${MAP_CACHE_MAX_MB} Mo).`;
+    el.textContent = `Cache des cartes (base « imago_maps ») : ${st.count} tuile(s), ${(st.bytes / 1048576).toFixed(1)} Mo (maximum ${MAP_CACHE_MAX_MB} Mo).`
+      + (mapProviderIsLeaflet() ? "" : " Aucune tuile n'est mémorisée tant que Google Maps est sélectionné : choisissez OpenStreetMap (ou autre), puis ouvrez « Infos » en ligne.")
+      + ((mapDiag.stored || mapDiag.direct) ? ` Cette session : ${mapDiag.stored} mémorisée(s), ${mapDiag.direct} affichée(s) sans mémorisation${mapDiag.lastErr ? " — dernier incident : " + mapDiag.lastErr : ""}.` : "");
   }catch(e){ el.textContent = "Cache des cartes indisponible sur ce navigateur."; }
 }
 
@@ -11876,6 +11887,7 @@ function getCachedTileLayerClass(){
           showBlob(blob);
           mapTileStore(key, blob);
         }catch(e){ // serveur sans CORS ou erreur : affichage direct de la tuile, sans mémorisation
+          mapDiag.direct++; mapDiag.lastErr = "téléchargement de la tuile refusé ou bloqué (" + ((e && e.message) || e) + ")";
           tile.onload = ()=> done(null, tile);
           tile.onerror = ()=>{ tile.classList.add("imago-tile-missing"); done(new Error("tuile introuvable"), tile); };
           tile.src = url;
@@ -11957,9 +11969,55 @@ function mapPinIcon(){
   return L.divIcon({className: "imago-pin", iconSize: [28, 38], iconAnchor: [14, 38],
     html: '<svg width="28" height="38" viewBox="0 0 28 38" xmlns="http://www.w3.org/2000/svg"><path d="M14 1C6.8 1 1 6.8 1 13.9 1 23.6 14 37 14 37s13-13.4 13-23.1C27 6.8 21.2 1 14 1z" fill="#d93025" stroke="#fff" stroke-width="2"/><circle cx="14" cy="14" r="5" fill="#fff"/></svg>'});
 }
+/* Fiche du lieu (équivalent de la fiche qui s'ouvre en cliquant sur la carte Google) : nom du lieu du catalogue, adresse
+   (Nominatim « reverse », mémorisée : relue hors connexion si le lieu a déjà été consulté), coordonnées, lien OpenStreetMap. */
+function nominatimReverse(lat, lon){ // même file d'attente que la recherche : 1 requête/s au plus
+  const run = nominatimChain.then(async ()=>{
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=18&accept-language=fr`);
+    if(!res.ok) throw new Error("HTTP " + res.status);
+    const d = await res.json();
+    await delay(1100);
+    return {name: (d && d.name) || "", address: (d && d.display_name) || ""};
+  });
+  nominatimChain = run.catch(()=>{});
+  return run;
+}
+async function reverseCached(lat, lon){
+  const key = `rev:${lat.toFixed(4)},${lon.toFixed(4)}`;
+  let rec = null;
+  try{ rec = await mapDbGet("geo", key); }catch(e){}
+  if(rec && rec.address) return rec;
+  if(navigator.onLine === false) return null;
+  const r = await nominatimReverse(lat, lon);
+  if(r && r.address){ try{ await mapDbPut("geo", key, {name: r.name, address: r.address, t: Date.now()}); }catch(e){} }
+  return r;
+}
+function buildPlacePopup(p, loc){
+  const root = document.createElement("div"); root.className = "imago-popup";
+  const mk = (tag, cls, text)=>{ const e = document.createElement(tag); if(cls) e.className = cls; e.textContent = text; root.appendChild(e); return e; };
+  const title = (p.lieu && String(p.lieu).trim()) || "Lieu de la photo";
+  mk("b", "", title);
+  const addr = mk("div", "ip-addr", navigator.onLine === false ? "" : "Recherche de l'adresse…");
+  let dms = "";
+  try{ dms = decimalToDMS(loc.lat, loc.lon) + " · "; }catch(e){}
+  mk("div", "ip-sub", `${dms}${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}`);
+  const href = `https://www.openstreetmap.org/?mlat=${loc.lat}&mlon=${loc.lon}#map=16/${loc.lat}/${loc.lon}`;
+  const linkWrap = document.createElement("div"); linkWrap.style.marginTop = "6px";
+  const a = document.createElement("a"); a.href = href; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Ouvrir dans OpenStreetMap ↗";
+  linkWrap.appendChild(a); root.appendChild(linkWrap);
+  root.__fill = async ()=>{ // appelé à l'ouverture : l'adresse est cherchée une seule fois
+    if(root.__filled) return; root.__filled = true;
+    try{
+      const r = await reverseCached(loc.lat, loc.lon);
+      addr.textContent = r && r.address ? r.address : (navigator.onLine === false ? "Adresse non mémorisée (hors connexion)." : "");
+    }catch(e){ addr.textContent = ""; root.__filled = false; }
+  };
+  return root;
+}
 async function mountInfoMap(p){
   const el = document.getElementById("infoLeafletMap");
   if(!el) return;
+  if(infoLeafletMap){ try{ infoLeafletMap.remove(); }catch(e){} infoLeafletMap = null; } // jamais deux cartes sur le même conteneur
   const token = ++infoMapToken;
   el.innerHTML = '<div class="info-map-msg">Recherche du lieu…</div>';
   let loc = null;
@@ -11973,7 +12031,15 @@ async function mountInfoMap(p){
   el.textContent = "";
   const map = L.map(el, {scrollWheelZoom: false, worldCopyJump: true}).setView([loc.lat, loc.lon], Math.min(loc.zoom, prov.maxZoom));
   new (getCachedTileLayerClass())(prov.url, {cacheKey: key, subdomains: prov.subdomains || "abc", maxZoom: prov.maxZoom, attribution: prov.attribution}).addTo(map);
-  L.marker([loc.lat, loc.lon], {icon: mapPinIcon(), interactive: false, keyboard: false}).addTo(map);
+  const content = buildPlacePopup(p, loc);
+  const marker = L.marker([loc.lat, loc.lon], {icon: mapPinIcon(), keyboard: true, title: (p.lieu || "")}).addTo(map);
+  marker.bindPopup(content, {maxWidth: 280, autoPanPadding: [12, 12]});
+  marker.on("popupopen", ()=>{ if(content.__fill) content.__fill().then(()=>{ const pp = marker.getPopup(); if(pp && pp.isOpen()) pp.update(); }); });
+  // Comme sur Google Maps : un clic sur la carte (et non un glisser) ouvre / ferme la fiche du lieu.
+  let popupWasOpen = false;
+  map.on("preclick", ()=>{ popupWasOpen = marker.isPopupOpen(); });
+  map.on("click", ()=>{ if(!popupWasOpen) marker.openPopup(); map.scrollWheelZoom.enable(); }); // molette active après un 1er clic seulement (sinon elle bloque le défilement de la fenêtre)
+  el.addEventListener("mouseleave", ()=>{ map.scrollWheelZoom.disable(); });
   infoLeafletMap = map;
   setTimeout(()=>{ if(infoLeafletMap === map) map.invalidateSize(); }, 150);
   setTimeout(()=>{ if(infoLeafletMap === map) map.invalidateSize(); }, 600);
@@ -11983,6 +12049,7 @@ async function mountInfoMap(p){
 (function initMapProvider(){
   const sel = document.getElementById("mapProviderSelect"), hint = document.getElementById("mapProviderHint");
   if(!sel) return;
+  mapDb().catch(e=>{ mapDiag.lastErr = "base « imago_maps » impossible à ouvrir : " + ((e && e.message) || e); }); // crée la base dès le chargement
   sel.innerHTML = Object.entries(MAP_PROVIDERS).map(([k, v])=> `<option value="${k}">${escapeHtml(v.label)}</option>`).join("");
   sel.value = mapProviderKey();
   const refresh = ()=>{
