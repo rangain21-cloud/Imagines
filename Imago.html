@@ -5990,7 +5990,7 @@ function getDriveMediaIndex(folderIdOverride){
     const idx = new Map(); let tok = "";
     do{
       const q = encodeURIComponent(`'${fid}' in parents and trashed=false and (mimeType contains 'image/' or mimeType contains 'video/')`);
-      const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size)` + (tok ? "&pageToken=" + tok : ""))).json();
+      const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size,thumbnailLink)` + (tok ? "&pageToken=" + tok : ""))).json();
       (j.files||[]).forEach(x=> idx.set(catalogLooseKey(x.name), x));
       tok = j.nextPageToken || "";
     }while(tok);
@@ -6114,10 +6114,11 @@ async function prefetchDriveImages(max){
       const h = idx.get(catalogLooseKey(p.fileName));
       if(h && +h.size && !p.videoSizeBytes) p.videoSizeBytes = +h.size;
     });
-    const todo = galleryPhotos().filter(p=> isDriveHydratable(p) && idx.has(catalogLooseKey(p.fileName))).slice(0, max);
+    const todo = galleryPhotos().filter(p=> isDriveHydratable(p) && !/\.(heic|heif)$/i.test(p.fileName || "") && idx.has(catalogLooseKey(p.fileName))).slice(0, max); // HEIC : décodage lourd, réservé à l'ouverture de la photo
     if(!todo.length) return;
     let ok = 0;
     for(const p of todo){
+      await HeavyWork.idle(false); // pause si le menu ☰ est ouvert, puis cède la main au navigateur entre deux photos
       try{ if(await hydratePhotoFromDrive(p)) ok++; }
       catch(e){ console.warn(`Récupération Drive impossible pour "${p.fileName}".`, e); }
     }
@@ -6128,6 +6129,120 @@ async function prefetchDriveImages(max){
     }
   }catch(e){ console.warn("Récupération en arrière-plan depuis Drive interrompue.", e); }
   finally{ drivePrefetchRunning = false; }
+}
+
+/* ===================================================================
+   Vignettes Drive de la planche-contact + pause du travail lourd
+   Catalogue (CSV) chargé depuis Drive : les lignes n'ont ni miniature ni image, et la seule façon d'en obtenir une était
+   hydratePhotoFromDrive() — téléchargement de l'ORIGINAL, décodage (HEIC compris), réduction — d'abord pour 50 photos à la
+   suite (gel de l'interface, menu ☰ sans réaction), puis une par une à l'ouverture. Résultat : 3 700 cases vides.
+   Maintenant : Drive fournit lui-même une petite vignette (thumbnailLink, quelques Ko, vidéos comprises). Elle est chargée
+   seulement pour les cases VISIBLES, 4 à la fois, mémorisée (p.driveThumbDataUrl) et affichée sur place. L'original reste
+   téléchargé à la demande, à l'ouverture de la photo. */
+function yieldToMain(){
+  return new Promise(r=>{
+    if(typeof scheduler !== "undefined" && scheduler.yield) scheduler.yield().then(r);
+    else setTimeout(r, 8); // laisse passer un appui sur l'écran entre deux traitements
+  });
+}
+/* « HeavyWork » : le travail de fond (vignettes Drive, remplissage de la planche, préchargement) s'interrompt tant que le menu ☰ est
+   ouvert, que l'onglet est masqué (et, pour les vignettes, que la planche-contact n'est pas à l'écran), et reprend tout seul au retour. */
+const HeavyWork = (()=>{
+  const burger = document.getElementById("burgerPanel"), gal = document.getElementById("galleryScreen");
+  const st = {menuOpen: false, galleryShown: true, waiters: []};
+  const recompute = ()=>{
+    st.menuOpen = !!(burger && burger.classList.contains("open"));
+    st.galleryShown = !!(gal && !gal.classList.contains("hidden"));
+    st.waiters.splice(0).forEach(f=> f());
+    if(!st.menuOpen && !document.hidden && st.galleryShown) setTimeout(()=>{ try{ driveThumbKick(); }catch(e){} }, 150);
+  };
+  [burger, gal].forEach(el=>{ if(el) new MutationObserver(recompute).observe(el, {attributes: true, attributeFilter: ["class"]}); });
+  document.addEventListener("visibilitychange", recompute);
+  recompute();
+  const api = {
+    blocked(needGallery){ return st.menuOpen || document.hidden || !!(needGallery && !st.galleryShown); },
+    async idle(needGallery){
+      while(api.blocked(needGallery)) await new Promise(r=>{ st.waiters.push(r); setTimeout(r, 1000); });
+      await yieldToMain();
+    }
+  };
+  return api;
+})();
+
+const driveThumbTiles = new WeakMap();   // case → photo
+const driveThumbVisible = new Set();     // cases visibles qui attendent leur vignette (ordre d'apparition = haut de la planche d'abord)
+const driveThumbFailed = new Set();      // photos sans vignette Drive utilisable (inutile de réessayer dans cette session)
+let driveThumbObserver = null, driveThumbPumping = false, driveThumbWarned = false;
+function watchDriveThumb(tile, p){
+  if(!("IntersectionObserver" in window) || driveThumbFailed.has(p.id)) return;
+  driveThumbTiles.set(tile, p);
+  if(!driveThumbObserver){
+    driveThumbObserver = new IntersectionObserver(entries=>{
+      for(const e of entries){ if(e.isIntersecting) driveThumbVisible.add(e.target); else driveThumbVisible.delete(e.target); }
+      driveThumbKick();
+    }, {rootMargin: "300px 0px"});
+  }
+  driveThumbObserver.observe(tile);
+}
+async function fetchDriveThumbDataUrl(link){
+  const url = String(link).replace(/=s\d+(-c)?$/, "=s256"); // le lien se termine par « =s220 » : on demande ~256 px
+  const opts = {mode: "cors", credentials: "omit", referrerPolicy: "no-referrer"};
+  let r = await fetch(url, opts);
+  if((r.status === 401 || r.status === 403) && State.drive.token) r = await fetch(url, {...opts, headers: {Authorization: "Bearer " + State.drive.token}});
+  if(!r.ok) throw new Error("HTTP " + r.status);
+  const blob = await r.blob();
+  if(!/^image\//.test(blob.type)) throw new Error("réponse non image");
+  return new Promise((res, rej)=>{ const fr = new FileReader(); fr.onload = ()=> res(fr.result); fr.onerror = ()=> rej(fr.error); fr.readAsDataURL(blob); });
+}
+function applyThumbToTile(tile, src, isVideo){
+  if(isVideo){ const img = tile.querySelector("img"); if(img && !img.getAttribute("src")) img.src = src; return; }
+  const old = tile.querySelector(".viewer-missing");
+  if(!old) return;
+  const img = document.createElement("img");
+  img.alt = tile.title || ""; img.src = src;
+  old.replaceWith(img);
+}
+async function driveThumbPump(){
+  const idx = await getDriveMediaIndex();
+  const dirty = [];
+  const flush = ()=>{ const l = dirty.splice(0); if(l.length) (async()=>{ for(const p of l){ try{ await idbPut("photos", p); }catch(e){} } })(); };
+  const worker = async ()=>{
+    for(;;){
+      await HeavyWork.idle(true);
+      let tile = null;
+      for(const t of driveThumbVisible){ tile = t; break; }
+      if(!tile) break;
+      driveThumbVisible.delete(tile);
+      const p = driveThumbTiles.get(tile);
+      if(!p || !tile.isConnected) continue;
+      if(driveThumbFailed.has(p.id) || p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.driveThumbDataUrl){ driveThumbObserver.unobserve(tile); continue; }
+      const hit = idx.get(catalogLooseKey(p.fileName));
+      if(!hit || !hit.thumbnailLink){ driveThumbFailed.add(p.id); driveThumbObserver.unobserve(tile); continue; }
+      try{
+        p.driveThumbDataUrl = await fetchDriveThumbDataUrl(hit.thumbnailLink);
+        driveThumbObserver.unobserve(tile);
+        applyThumbToTile(tile, p.driveThumbDataUrl, !!p.isVideo);
+        dirty.push(p);
+        if(dirty.length >= 25) flush();
+      }catch(e){
+        driveThumbFailed.add(p.id); driveThumbObserver.unobserve(tile);
+        console.warn(`[Imago] Vignette Drive indisponible pour "${p.fileName}" :`, e);
+        // Secours : affichage direct du lien (pas de lecture des pixels, donc pas de CORS) ; non mémorisé
+        try{ applyThumbToTile(tile, String(hit.thumbnailLink), !!p.isVideo); const im = tile.querySelector("img"); if(im){ im.referrerPolicy = "no-referrer"; } }catch(e2){}
+        if(!driveThumbWarned){ driveThumbWarned = true; logSlow("Vignettes Drive : lecture directe impossible", 0, String((e && e.message) || e)); }
+      }
+    }
+  };
+  await Promise.all(Array.from({length: 4}, worker));
+  flush();
+}
+function driveThumbKick(){
+  if(driveThumbPumping || !driveThumbVisible.size) return;
+  if(!State.drive.token || !driveMediaFolderId()) return; // pas encore connecté / catalogue non rattaché à un dossier Drive : on attend (voir la connexion et le chargement du CSV)
+  driveThumbPumping = true;
+  driveThumbPump()
+    .catch(e=>{ console.warn("[Imago] Vignettes Drive interrompues :", e); })
+    .finally(()=>{ driveThumbPumping = false; if(driveThumbVisible.size && !HeavyWork.blocked(true)) setTimeout(driveThumbKick, 300); });
 }
 
 /* Affiche p.thumbDataUrl immédiatement (perception de vitesse) puis
@@ -6533,8 +6648,9 @@ function buildGalleryTile(p){
     const img = document.createElement("img");
     img.loading = "lazy";
     img.alt = p.fileName || "";
-    img.src = p.posterDataUrl || "";
+    img.src = p.posterDataUrl || p.driveThumbDataUrl || "";
     tile.appendChild(img);
+    if(!p.posterDataUrl && !p.driveThumbDataUrl) watchDriveThumb(tile, p);
     const play = document.createElement("span");
     play.className = "gallery-video-play";
     play.textContent = "▶";
@@ -6545,11 +6661,11 @@ function buildGalleryTile(p){
       dur.textContent = formatDuration(p.durationSec);
       tile.appendChild(dur);
     }
-  } else if(p.thumbDataUrl || p.dataUrl){
+  } else if(p.thumbDataUrl || p.dataUrl || p.driveThumbDataUrl){
     const img = document.createElement("img");
     img.loading = "lazy";
     img.alt = p.fileName || "";
-    img.src = p.thumbDataUrl || p.dataUrl; // planche-contact : la miniature suffit, et évite de décoder l'image complète pour un si petit affichage
+    img.src = p.thumbDataUrl || p.dataUrl || p.driveThumbDataUrl; // planche-contact : la miniature suffit, et évite de décoder l'image complète pour un si petit affichage
     tile.appendChild(img);
   } else {
     const missing = document.createElement("div");
@@ -6558,6 +6674,7 @@ function buildGalleryTile(p){
     missing.style.fontSize = "12px";
     missing.textContent = "📷";
     tile.appendChild(missing);
+    watchDriveThumb(tile, p); // catalogue chargé depuis Drive : la vignette serveur est récupérée quand la case devient visible
   }
   const dateEl = document.createElement("div");
   dateEl.className = "gallery-date";
@@ -6614,6 +6731,7 @@ function fixGalleryOrderIfNeeded(){
 function scheduleGalleryBackgroundFill(grid, rest, offset, token){
   const step = ()=>{
     if(token !== galleryRenderToken) return; // la galerie a été redessinée entre-temps : on abandonne ce remplissage périmé
+    if(HeavyWork.blocked(false)){ setTimeout(step, 300); return; } // menu ☰ ouvert / onglet masqué : on laisse la main, reprise automatique
     const chunk = rest.slice(offset, offset + GALLERY_BACKGROUND_BATCH);
     if(chunk.length===0) return;
     appendGalleryTiles(grid, chunk);
@@ -21191,6 +21309,7 @@ document.getElementById("btnDriveConnect").addEventListener("click", async ()=>{
         fetchGoogleUserName(); // nom du compte Google, utilisé comme auteur par défaut à l'import
         setDriveBtnState("btnDriveConnect","lblDriveConnect", true, "Connecté");
         toast("Connecté à Google Drive.");
+        driveThumbKick(); // catalogue déjà affiché avant la connexion : les vignettes manquantes se chargent maintenant
       }
     });
     State.drive.tokenClient.requestAccessToken();
@@ -21477,7 +21596,8 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
           // GALLERY_INITIAL_BATCH premières présentes sur Drive sont téléchargées en arrière-plan.
           setDriveMediaFolder(x.parentId, x.path);
           toast("« " + x.name + " » (" + x.path + ") chargé depuis Drive. Le fichier sur Drive n'a pas été modifié. Les images se téléchargent à la demande.");
-          prefetchDriveImages(GALLERY_INITIAL_BATCH);
+          driveThumbKick(); // vignettes Drive des cases visibles (légères)
+          setTimeout(()=> prefetchDriveImages(12), 8000); // quelques originaux ensuite, sans gêner l'affichage
         }catch(err){ close(); toast(err.message); }
       };
       body.appendChild(b);
