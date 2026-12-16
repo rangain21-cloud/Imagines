@@ -7872,22 +7872,50 @@ document.getElementById("btnImpDrive").addEventListener("click", async ()=>{
             }
           }
 
-          // 4) Téléchargement des seuls médias retenus.
-          const dlAllStart = performance.now();
-          const files = [];
-          for(let i=0;i<toGet.length;i++){
-            body.textContent = `Téléchargement ${i+1} / ${toGet.length}…`;
-            files.push(await download(toGet[i]));
+          // 3 bis) Photos déjà chargées (session reprise depuis IndexedDB, ou import précédent) : leurs miniatures sont CONNUES, il est
+          //    inutile de retélécharger leurs originaux depuis Drive. La question « Compléter / Remplacer » est donc posée ICI, avant
+          //    tout téléchargement (elle n'était posée qu'après, quand les 3 750 fichiers étaient déjà descendus).
+          let presetChoice, knownOnDrive = [];
+          if(State.photos.length){
+            ov.style.display = "none";
+            presetChoice = await confirmChoice(
+              "Photos déjà chargées",
+              `${State.photos.length} photo(s) sont déjà chargées (miniatures connues).\n\n• "Compléter" ne télécharge depuis Drive QUE les fichiers absents de la bibliothèque : le reste reste affiché immédiatement, sans rien retélécharger.\n• "Remplacer" efface tout puis retélécharge l'ensemble du dossier (long).`,
+              [
+                {label:"➕ Compléter (ne télécharger que les nouveautés)", value:"complete", className:"copper"},
+                {label:"🔁 Remplacer (tout retélécharger)", value:"replace"},
+                {label:"Annuler", value:"cancel", className:"reset", isCancel:true}
+              ]
+            );
+            ov.style.display = "";
+            if(presetChoice === "cancel" || presetChoice == null){ close(); return; }
+            if(presetChoice === "complete"){
+              const known = new Set(State.photos.map(p=> p.fileName));
+              knownOnDrive = toGet.filter(x=> known.has(x.name));
+              toGet = toGet.filter(x=> !known.has(x.name));
+            }
           }
+          // 4) Téléchargement des seuls médias retenus (et absents de la bibliothèque), 4 à la fois : le réseau, pas le processeur, est le facteur limitant.
+          const dlAllStart = performance.now();
+          const files = new Array(toGet.length);
+          let nextDl = 0, doneDl = 0;
+          body.textContent = `Téléchargement 0 / ${toGet.length}…` + (knownOnDrive.length ? ` (${knownOnDrive.length} déjà connu(s), non retéléchargé(s))` : "");
+          await Promise.all(Array.from({length: Math.min(4, toGet.length)}, async ()=>{
+            while(nextDl < toGet.length){
+              const i = nextDl++;
+              files[i] = await download(toGet[i]);
+              body.textContent = `Téléchargement ${++doneDl} / ${toGet.length}…` + (knownOnDrive.length ? ` (${knownOnDrive.length} déjà connu(s), non retéléchargé(s))` : "");
+            }
+          }));
           if(files.length && performance.now() - dlAllStart > 60000) logSlow("Téléchargement Drive (total)", performance.now() - dlAllStart, `${files.length} fichier(s) du dossier « ${f.name} »`);
           close();
-          if(!files.length) return toast(notKept.length ? "Aucune photo/vidéo du dossier ne correspond aux filtres choisis — rien à charger." : "Aucune image ni vidéo dans ce dossier.");
+          if(!files.length && !knownOnDrive.length) return toast(notKept.length ? "Aucune photo/vidéo du dossier ne correspond aux filtres choisis — rien à charger." : "Aucune image ni vidéo dans ce dossier.");
           // Les médias NON téléchargés restent présents sur Drive : on les déclare par de simples « coquilles »
           // vides (même nom, 0 octet, jamais lues car écartées par le filtre) pour que handleFilesSelected ne
           // prenne pas leurs lignes de catalogue pour des fichiers disparus (règle « corbeille » des orphelins).
-          const placeholders = notKept.map(x=> new File([], x.name, {type:x.mimeType, lastModified:Date.parse(x.modifiedTime)||Date.now()}));
+          const placeholders = [...notKept, ...knownOnDrive].map(x=> new File([], x.name, {type:x.mimeType, lastModified:Date.parse(x.modifiedTime)||Date.now()}));
           toggleBurger(false);
-          handleFilesSelected([...files, ...placeholders], f.name, pick || true, "btnImpDrive");
+          handleFilesSelected([...files, ...placeholders], f.name, pick || true, "btnImpDrive", presetChoice);
         }catch(e){ ov.style.display = ""; close(); toast("Import Drive impossible : " + e.message); }
       };
       body.appendChild(b);
@@ -11157,7 +11185,7 @@ function buildOrphanRecordFromCsvRow(row, fileName){
     gpsLat: null, gpsLon: null
   };
 }
-async function handleFilesSelected(fileList, folderNameOverride, skipCatalogPrompt, sourceButtonId){
+async function handleFilesSelected(fileList, folderNameOverride, skipCatalogPrompt, sourceButtonId, presetChoice){ // presetChoice : "complete" | "replace" si l'appelant a déjà posé la question (import Drive : avant le téléchargement)
  try { // filet de sécurité global : sans lui, toute exception non prévue
   // pendant l'import (n'importe où entre le nettoyage initial et le rendu
   // final) arrête tout net SANS AUCUN message — la galerie retombe sur son
@@ -11187,7 +11215,7 @@ async function handleFilesSelected(fileList, folderNameOverride, skipCatalogProm
   let existingFileNames = null; // rempli seulement si "Compléter" est choisi — voir filesToImport plus bas
   if(State.photos.length){
     // « Choisir des photos (Android)… » : ajout pur, sans question ni effacement (équivaut à « Compléter »).
-    const choice = sourceButtonId === "btnPickFiles" ? "complete" : await confirmChoice(
+    const choice = (sourceButtonId === "btnPickFiles" ? "complete" : presetChoice) || await confirmChoice(
       "Photos déjà chargées",
       `${State.photos.length} photo(s) sont déjà chargées dans cette session.\n\n• "Compléter" garde l'existant et n'importe que les fichiers réellement nouveaux (les fichiers déjà présents, même nom, sont ignorés d'emblée — sans même les relire un par un — pour reprendre là où ça s'est arrêté) — c'est le choix à faire pour continuer un import interrompu.\n• "Remplacer" efface tout ce qui est chargé avant de repartir de ce nouvel import.`,
       [
