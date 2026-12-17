@@ -2018,7 +2018,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <div id="mapSyncHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div></div>
     <div class="search-field"><label>Vignettes durables et partage</label>
       <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="thumbsPushChk" style="margin-top:2px;"> <span>Envoyer sur Drive les vignettes que je fabrique (partage avec mes partenaires de confiance)</span></label>
+      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink); margin-top:6px;"><input type="checkbox" id="thumbsWakeChk" style="margin-top:2px;"> <span>Garder l'écran allumé pendant le chargement des vignettes (sinon le téléphone se met en veille et le chargement s'arrête)</span></label>
       <button class="btn" id="btnThumbsSync" type="button" style="width:100%; margin-top:6px;" title="Reçoit les vignettes déjà fabriquées par vous ou par vos partenaires de confiance (Drive › Imago-Prive › Imago-Vignettes) et envoie les vôtres. Une vignette est fabriquée UNE seule fois pour tous les appareils.">☁️ Synchroniser les vignettes avec Drive</button>
+      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink); margin-top:6px;"><input type="checkbox" id="shareFacesChk" style="margin-top:2px;"> <span>Inclure la reconnaissance de visages (prénoms + empreintes faciales : données sensibles) dans ce partage</span></label>
       <button class="btn" id="btnShareWithPartners" type="button" style="width:100%; margin-top:6px;" title="Partage Imago-Vignettes et Imago-Cartes (et rien d'autre d'Imago-Prive : pas les données de visages) UNIQUEMENT avec vos partenaires de confiance, c'est-à-dire les personnes qui ont déjà accès à votre dossier de photos, avec le même rôle. Retire tout autre accès.">🤝 Partager vignettes et cartes avec mes partenaires de confiance</button>
       <div id="thumbsShareHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div></div>
     <div class="search-field"><label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="noZoomChk" style="width:auto; margin-top:2px;"> Ne pas zoomer l'affichage (ignore l'échelle des préréglages)</label></div>
@@ -6167,7 +6169,9 @@ async function prefetchDriveImages(max){
    téléchargé à la demande, à l'ouverture de la photo. */
 function yieldToMain(){
   return new Promise(r=>{
-    if(typeof scheduler !== "undefined" && scheduler.yield) scheduler.yield().then(r);
+    if(document.hidden && typeof MessageChannel === "function"){ // écran éteint / autre appli : les minuteries sont ralenties (1 par seconde, puis par minute), pas les messages
+      const ch = new MessageChannel(); ch.port1.onmessage = ()=>{ ch.port1.close(); r(); }; ch.port2.postMessage(0);
+    } else if(typeof scheduler !== "undefined" && scheduler.yield) scheduler.yield().then(r);
     else setTimeout(r, 8); // laisse passer un appui sur l'écran entre deux traitements
   });
 }
@@ -6188,9 +6192,10 @@ const HeavyWork = (()=>{
   window.addEventListener("offline", recompute);
   recompute();
   const api = {
-    blocked(needGallery, needNet){ return st.menuOpen || document.hidden || !!(needGallery && !st.galleryShown) || !!(needNet && navigator.onLine === false); },
-    async idle(needGallery, needNet){
-      while(api.blocked(needGallery, needNet)) await new Promise(r=>{ st.waiters.push(r); setTimeout(r, 1000); });
+    // allowHidden : le travail RÉSEAU (vignettes) continue écran éteint / autre appli, tant que le système laisse la page vivre
+    blocked(needGallery, needNet, allowHidden){ return st.menuOpen || (!allowHidden && document.hidden) || !!(needGallery && !st.galleryShown) || !!(needNet && navigator.onLine === false); },
+    async idle(needGallery, needNet, allowHidden){
+      while(api.blocked(needGallery, needNet, allowHidden)) await new Promise(r=>{ st.waiters.push(r); setTimeout(r, 1000); });
       await yieldToMain();
     }
   };
@@ -6215,6 +6220,14 @@ const DRIVE_THUMB_BACKOFF_MS = window.__thumbBackoff || 8000;
 const THUMB_DONE_QUIPS = ["🖼️ Toutes les vignettes sont là !", "🎉 Galerie complète !", "✨ Les miniatures sont arrivées !", "🥳 Vignettes chargées, bon tri !", "📸 Planche-contact prête !"];
 function driveThumbHas(p){ return !!(p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.driveThumbDataUrl || p.hasFullImage || driveThumbLinks.has(p.id)); }
 function driveThumbNeeds(p){ return !!p && !driveThumbFailed.has(p.id) && !driveThumbHas(p); }
+/* Écran maintenu allumé PENDANT le chargement des vignettes (sinon Android met le navigateur en sommeil et le chargement s'arrête).
+   Relâché dès que le chargement est fini, en pause réseau (hors connexion / Drive injoignable) ou si l'option est décochée. */
+function driveThumbWakeSync(){
+  const r = driveThumbRun;
+  let want = false;
+  try{ want = !!(r && !r.finished && !r.backoff && driveThumbPumping && navigator.onLine !== false && localStorage.getItem("imago_thumb_wake") !== "0"); }catch(e){}
+  try{ if(window.ImagoAwake) window.ImagoAwake.set("thumbs", want); }catch(e){}
+}
 function driveThumbReset(){ driveThumbFailed.clear(); driveThumbBackoffUntil = 0; if(driveThumbRun && driveThumbRun.finished) driveThumbRun = null; }
 function watchDriveThumb(tile, p){
   if(driveThumbFailed.has(p.id)) return;
@@ -6305,10 +6318,12 @@ async function driveThumbProbe(){ // « Drive répond-il vraiment ? » : appel l
   try{ const r = await driveApiFetch("https://www.googleapis.com/drive/v3/about?fields=user"); return !!(r && r.ok); }catch(e){ return false; }
 }
 window.addEventListener("offline", ()=>{
+  driveThumbWakeSync();
   const r = driveThumbRun;
   if(r && !r.finished){ const {n, total} = driveThumbCounts(); driveThumbAlert("offline", "Connexion perdue : le chargement des vignettes est suspendu. Il reprendra tout seul au retour du réseau.", `hors connexion — ${n} / ${total} images`); }
 });
 window.addEventListener("online", ()=>{
+  driveThumbWakeSync();
   const r = driveThumbRun;
   if(r && !r.finished){ toast("📶 Connexion rétablie : reprise du chargement des vignettes Drive."); delete driveThumbAlertAt.offline; r.backoff = false; r.consec = 0; driveThumbProgress(true); driveThumbKick(); }
 });
@@ -6420,7 +6435,7 @@ async function driveThumbPump(){
         r.lastProbe = Date.now();
         if(await driveThumbProbe()){ r.consec = 0; }
         else {
-          r.backoff = true;
+          r.backoff = true; driveThumbWakeSync();
           driveThumbAlert("stalled", !State.drive.token ? "Vous êtes déconnecté de Drive : les vignettes manquantes se chargeront dès la reconnexion (menu ☰ → Connexion)."
             : "Drive ne répond pas pour le moment : le chargement des vignettes reprendra automatiquement dès son retour (rien à faire).",
             "Drive injoignable — reprise automatique");
@@ -6434,12 +6449,12 @@ async function driveThumbPump(){
         await new Promise(res=> setTimeout(res, DRIVE_THUMB_BACKOFF_MS));
         if(Date.now() - r.lastProbe > DRIVE_THUMB_BACKOFF_MS / 2){
           r.lastProbe = Date.now();
-          if(await driveThumbProbe()){ r.backoff = false; r.consec = 0; delete driveThumbAlertAt.stalled; toast("✅ Drive répond de nouveau : reprise du chargement des vignettes."); driveThumbProgress(true); }
+          if(await driveThumbProbe()){ r.backoff = false; driveThumbWakeSync(); r.consec = 0; delete driveThumbAlertAt.stalled; toast("✅ Drive répond de nouveau : reprise du chargement des vignettes."); driveThumbProgress(true); }
         }
         if(r.backoff) continue;
       }
-      if(HeavyWork.blocked(true, true)){ r.paused = true; driveThumbProgress(true); }
-      await HeavyWork.idle(true, true);
+      if(HeavyWork.blocked(true, true, true)){ r.paused = true; driveThumbProgress(true); }
+      await HeavyWork.idle(true, true, true);
       if(r.paused){ r.paused = false; driveThumbProgress(true); }
       if((State.drive.tokenExpiresAt && Date.now() > State.drive.tokenExpiresAt) || !State.drive.token){
         driveThumbAlert("session", "Session Drive expirée ou fermée : les vignettes continuent à se charger, mais reconnectez-vous à Drive (menu ☰ → Connexion) pour ouvrir les photos.", "session Drive expirée");
@@ -6474,6 +6489,7 @@ function driveThumbKick(){
   // démarre dès qu'il existe des photos sans vignette (pas besoin de faire défiler : l'ordre de la planche est suivi)
   if(!running && !driveThumbVisible.size && !galleryPhotos().some(driveThumbNeeds)) return;
   driveThumbPumping = true;
+  driveThumbWakeSync();
   driveThumbPump()
     .catch(e=>{
       console.warn("[Imago] Vignettes Drive interrompues :", e);
@@ -6490,7 +6506,8 @@ function driveThumbKick(){
     .finally(()=>{
       driveThumbPumping = false;
       const rr = driveThumbRun;
-      if(rr && !rr.finished && !HeavyWork.blocked(true, true)) setTimeout(driveThumbKick, Math.max(300, driveThumbBackoffUntil - Date.now()));
+      driveThumbWakeSync();
+      if(rr && !rr.finished && !HeavyWork.blocked(true, true, true)) setTimeout(driveThumbKick, Math.max(300, driveThumbBackoffUntil - Date.now()));
     });
 }
 
@@ -6607,7 +6624,35 @@ async function thumbPackParse(blob){
   return out;
 }
 /* ---- Dossiers Drive : le mien (Imago-Prive › Imago-Vignettes) + ceux que mes partenaires ont partagés avec moi ---- */
+async function driveFolderName(id){
+  try{ const m = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=name`)).json(); return m.name || "Bibliothèque"; }catch(e){ return "Bibliothèque"; }
+}
+/* Un dossier de vignettes PAR bibliothèque (= par dossier de photos / catalogue CSV sous IMAGINES) :
+   Imago-Prive › Imago-Vignettes › <nom du dossier de photos>, repéré par la propriété « imagoMedia » = identifiant Drive du dossier de photos.
+   Ainsi un partenaire autorisé sur UNE bibliothèque ne reçoit que ses vignettes, et chaque appareil ne télécharge que celles de la bibliothèque ouverte. */
 async function ensureThumbsDriveFolder(){
+  const mid = driveMediaFolderId();
+  if(!mid) throw new Error("Chargez d'abord votre catalogue depuis Drive.");
+  const key = "imago_drive_thumbs_lib_" + mid, cached = localStorage.getItem(key);
+  if(cached && await driveFileStillExists(cached)) return cached;
+  const root = await ensureThumbsRootFolder();
+  const q = encodeURIComponent(`properties has { key='imagoMedia' and value='${mid}' } and mimeType='application/vnd.google-apps.folder' and '${root}' in parents and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&orderBy=createdTime&pageSize=1`)).json();
+  let id = j.files && j.files[0] && j.files[0].id;
+  if(!id){
+    const c = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?fields=id`, {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name: await driveFolderName(mid), mimeType: "application/vnd.google-apps.folder", parents: [root], properties: {imagoMedia: mid}})})).json();
+    id = c.id;
+  }
+  try{ localStorage.setItem(key, id); }catch(e){}
+  return id;
+}
+async function listSharedLibraryFolders(mid){ // dossiers de vignettes de CETTE bibliothèque que des partenaires ont partagés avec moi
+  const q = encodeURIComponent(`properties has { key='imagoMedia' and value='${mid}' } and mimeType='application/vnd.google-apps.folder' and sharedWithMe=true and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,capabilities(canAddChildren),owners(emailAddress))&pageSize=50`)).json();
+  return (j.files || []).map(f=> ({id: f.id, name: f.name, canAdd: !!(f.capabilities && f.capabilities.canAddChildren), owner: (f.owners && f.owners[0] && f.owners[0].emailAddress) || ""}));
+}
+async function ensureThumbsRootFolder(){
   const cached = localStorage.getItem("imago_drive_thumbs_folder");
   if(cached && await driveFileStillExists(cached)) return cached;
   const prive = await ensurePriveFolder();
@@ -6631,9 +6676,10 @@ function thumbsImported(){ try{ return new Set(JSON.parse(localStorage.getItem("
 function thumbsSaveImported(set){ try{ localStorage.setItem("imago_thumbs_imported", JSON.stringify([...set])); }catch(e){} }
 async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
   const own = await ensureThumbsDriveFolder();
-  let shared = []; try{ shared = await listSharedFolders(THUMBS_DRIVE_SUBFOLDER); }catch(e){ console.warn("[Imago] Dossiers partagés illisibles :", e); }
+  const legacy = await ensureThumbsRootFolder(); // ancienne organisation « tout dans un seul dossier » : paquets déjà envoyés, encore lus
+  let shared = []; try{ shared = await listSharedLibraryFolders(driveMediaFolderId()); }catch(e){ console.warn("[Imago] Dossiers partagés illisibles :", e); }
   const imported = thumbsImported(), packs = [];
-  for(const fid of [own, ...shared.map(f=> f.id)]){
+  for(const fid of [own, legacy, ...shared.map(f=> f.id)]){
     for(const pk of await mapsDriveListPacks(fid, "vignettes-")) if(!imported.has(pk.id)) packs.push(pk);
   }
   if(!packs.length) return 0;
@@ -6673,7 +6719,7 @@ async function thumbsPushNew(r){ // envoie les vignettes fabriquées ici et pas 
   if(!todo.length) return {tiles: 0, packs: 0};
   const own = await ensureThumbsDriveFolder();
   let target = own;
-  try{ const w = (await listSharedFolders(THUMBS_DRIVE_SUBFOLDER)).find(f=> f.canAdd); if(w) target = w.id; }catch(e){} // contributeur : on enrichit la bibliothèque commune
+  try{ const w = (await listSharedLibraryFolders(driveMediaFolderId())).find(f=> f.canAdd); if(w) target = w.id; }catch(e){} // contributeur : on enrichit la bibliothèque commune
   const items = [];
   for(const p of todo){
     const hit = r.idx.get(catalogLooseKey(p.fileName));
@@ -6717,39 +6763,93 @@ async function trustedPartnersOfMediaFolder(){ // = personnes ayant déjà accè
   const perms = await drivePermList(mid);
   return perms.filter(p=> p.type === "user" && p.emailAddress && p.role !== "owner").map(p=> ({email: p.emailAddress.toLowerCase(), role: drivePermRole(p.role)}));
 }
-async function shareLibrariesWithPartners(){
-  const partners = await trustedPartnersOfMediaFolder();
-  const folders = [{label: "Vignettes", id: await ensureThumbsDriveFolder()}, {label: "Cartes", id: await ensureMapsDriveFolder()}];
-  const want = new Map(partners.map(p=> [p.email, p.role])), plan = [];
-  for(const f of folders){
-    const have = new Set();
-    for(const p of await drivePermList(f.id)){
-      if(p.role === "owner") continue;
-      if(p.type !== "user"){ plan.push({f, op: "remove", permId: p.id, who: p.type === "anyone" ? "tous ceux qui ont le lien (accès public)" : "accès « " + p.type + " »"}); continue; }
-      const email = (p.emailAddress || "").toLowerCase(); have.add(email);
-      if(!want.has(email)) plan.push({f, op: "remove", permId: p.id, who: email});
-      else if(drivePermRole(p.role) !== want.get(email)) plan.push({f, op: "update", permId: p.id, who: email, role: want.get(email)});
+async function findOwnFacesFileId(createIfNeeded){ // fichier « Imago-Visages.json » de MON dossier Imago-Prive
+  const folderId = await ensureFacePrivateFolder();
+  const find = async ()=>{
+    const q = encodeURIComponent(`'${folderId}' in parents and trashed=false and name='${FACE_DRIVE_FILE}'`);
+    const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,modifiedTime)&pageSize=10`)).json();
+    return ((j.files || []).sort((a, b)=> String(b.modifiedTime).localeCompare(String(a.modifiedTime)))[0] || {}).id || "";
+  };
+  let id = await find();
+  if(!id && createIfNeeded && Object.values(FaceAlbum.refs).some(faceRefIsUsable)){ await syncFaceRefsWithDrive(); id = await find(); }
+  return id;
+}
+async function driveListSubfolders(parentId){
+  const q = encodeURIComponent(`'${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=200`)).json();
+  return j.files || [];
+}
+async function allLibraryFolderIds(){ // dossier de photos courant + tous les sous-dossiers d'IMAGINES (une bibliothèque = un dossier avec son catalogue)
+  const ids = new Set([driveMediaFolderId()]);
+  try{
+    const q = encodeURIComponent("name='IMAGINES' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&orderBy=createdTime&pageSize=1`)).json();
+    let level = j.files && j.files[0] ? [j.files[0].id] : [];
+    for(let depth = 0; depth < 4 && level.length && ids.size < 300; depth++){
+      const next = [];
+      for(const id of level){ ids.add(id); for(const f of await driveListSubfolders(id)){ if(!ids.has(f.id)) next.push(f.id); } }
+      level = next;
     }
-    for(const [email, role] of want) if(!have.has(email)) plan.push({f, op: "add", who: email, role});
+    for(const id of level) ids.add(id);
+  }catch(e){ console.warn("[Imago] Parcours des bibliothèques incomplet :", e); }
+  return [...ids];
+}
+async function shareLibrariesWithPartners(){
+  const mid = driveMediaFolderId();
+  const partnersHere = await trustedPartnersOfMediaFolder(); // vérifie aussi que je suis propriétaire de ce dossier de photos
+  const libName = await driveFolderName(mid);
+  // Cartes et visages sont COMMUNS à toutes mes bibliothèques : ils vont à l'ensemble des partenaires de confiance (toutes bibliothèques confondues,
+  // rôle le plus élevé). Sans cela, partager depuis une bibliothèque retirerait par erreur les partenaires des autres.
+  const union = new Map();
+  for(const id of await allLibraryFolderIds()){
+    let perms = []; try{ perms = await drivePermList(id); }catch(e){ continue; }
+    for(const p of perms){
+      if(p.type !== "user" || !p.emailAddress || p.role === "owner") continue;
+      const em = p.emailAddress.toLowerCase(), r = drivePermRole(p.role);
+      if(!union.has(em) || r === "writer") union.set(em, r);
+    }
   }
-  if(!plan.length) return {partners, changed: 0};
-  const roleTxt = r=> r === "writer" ? "peut aussi ajouter ses vignettes" : "lecture seule";
-  const adds = partners.filter(p=> plan.some(x=> x.who === p.email));
-  const rems = [...new Set(plan.filter(x=> x.op === "remove").map(x=> x.who))];
-  const msg = "Imago-Vignettes et Imago-Cartes seront partagés UNIQUEMENT avec vos partenaires de confiance (les personnes qui ont déjà accès à votre dossier de photos).\n\n" +
-    (adds.length ? "Accès accordés ou ajustés :\n" + adds.map(p=> "  • " + p.email + " — " + roleTxt(p.role)).join("\n") + "\n\n" : "") +
-    (rems.length ? "Accès RETIRÉS (personnes non autorisées) :\n" + rems.map(w=> "  • " + w).join("\n") + "\n\n" : "") +
-    "Le reste d'Imago-Prive (reconnaissance de visages…) reste privé.\n\nConfirmer ?";
-  if(!confirm(msg)) return {partners, changed: 0, cancelled: true};
+  const includeFaces = localStorage.getItem("imago_share_faces") !== "0";
+  const facesId = await findOwnFacesFileId(includeFaces);
+  const targets = [
+    {label: `Vignettes de « ${libName} »`, id: await ensureThumbsDriveFolder(), want: new Map(partnersHere.map(p=> [p.email, p.role]))},
+    {label: "Cartes (communes à toutes vos bibliothèques)", id: await ensureMapsDriveFolder(), want: union}
+  ];
+  if(facesId) targets.push({label: "Visages (communs à toutes vos bibliothèques)", id: facesId, want: includeFaces ? union : new Map()});
+  targets.push({label: "Imago-Vignettes (racine, ancienne organisation)", id: await ensureThumbsRootFolder(), want: new Map()}); // la racine n'est JAMAIS partagée
+  const plan = [];
+  for(const t of targets){
+    const have = new Set();
+    for(const p of await drivePermList(t.id)){
+      if(p.role === "owner") continue;
+      if(p.type !== "user"){ plan.push({t, op: "remove", permId: p.id, who: p.type === "anyone" ? "tous ceux qui ont le lien (accès public)" : "accès « " + p.type + " »"}); continue; }
+      const email = (p.emailAddress || "").toLowerCase(); have.add(email);
+      if(!t.want.has(email)) plan.push({t, op: "remove", permId: p.id, who: email});
+      else if(drivePermRole(p.role) !== t.want.get(email)) plan.push({t, op: "update", permId: p.id, who: email, role: t.want.get(email)});
+    }
+    for(const [email, role] of t.want) if(!have.has(email)) plan.push({t, op: "add", who: email, role});
+  }
+  if(!plan.length) return {partners: partnersHere, changed: 0, libName};
+  const roleTxt = r=> r === "writer" ? "peut aussi ajouter" : "lecture seule";
+  const facesLine = !facesId ? (includeFaces ? "Reconnaissance de visages : aucune référence à partager pour l'instant.\n\n" : "")
+    : includeFaces ? "⚠ Reconnaissance de visages INCLUSE : prénoms + empreintes faciales (données personnelles sensibles).\n\n"
+    : "Reconnaissance de visages : NON partagée (option décochée) — tout accès existant à ce fichier est retiré.\n\n";
+  const detail = targets.map(t=>{
+    const ops = plan.filter(x=> x.t === t);
+    return ops.length ? t.label + " :\n" + ops.map(x=> "   " + (x.op === "remove" ? "− " : x.op === "add" ? "+ " : "≈ ") + x.who + (x.role ? " (" + roleTxt(x.role) + ")" : "")).join("\n") : "";
+  }).filter(Boolean).join("\n\n");
+  const msg = "Partage des vignettes de la bibliothèque « " + libName + " » : UNIQUEMENT avec les personnes autorisées sur CE dossier de photos. Les cartes et les visages, communs à toutes vos bibliothèques, vont à l'ensemble de vos partenaires de confiance.\n\n" +
+    facesLine + detail + "\n\nLe reste d'Imago-Prive reste privé.\n\nConfirmer ?";
+  if(!confirm(msg)) return {partners: partnersHere, changed: 0, cancelled: true, libName};
   let changed = 0;
   for(const x of plan){
-    const base = `https://www.googleapis.com/drive/v3/files/${x.f.id}/permissions`;
+    const base = `https://www.googleapis.com/drive/v3/files/${x.t.id}/permissions`;
     if(x.op === "add") await driveApiFetch(base + "?sendNotificationEmail=false", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({type: "user", role: x.role, emailAddress: x.who})});
     else if(x.op === "update") await driveApiFetch(`${base}/${x.permId}`, {method: "PATCH", headers: {"Content-Type": "application/json"}, body: JSON.stringify({role: x.role})});
     else await driveApiFetch(`${base}/${x.permId}`, {method: "DELETE"});
     changed++;
   }
-  return {partners, changed};
+  return {partners: partnersHere, changed, libName};
 }
 (function initThumbsShare(){
   const chk = document.getElementById("thumbsPushChk"), bSync = document.getElementById("btnThumbsSync"), bShare = document.getElementById("btnShareWithPartners"), hint = document.getElementById("thumbsShareHint");
@@ -6757,6 +6857,10 @@ async function shareLibrariesWithPartners(){
   chk.checked = localStorage.getItem("imago_thumbs_push") !== "0";
   chk.addEventListener("change", ()=>{ try{ localStorage.setItem("imago_thumbs_push", chk.checked ? "1" : "0"); }catch(e){} });
   const say = t=>{ if(hint) hint.textContent = t; };
+  const wchk = document.getElementById("thumbsWakeChk");
+  if(wchk){ wchk.checked = localStorage.getItem("imago_thumb_wake") !== "0"; wchk.addEventListener("change", ()=>{ try{ localStorage.setItem("imago_thumb_wake", wchk.checked ? "1" : "0"); }catch(e){} driveThumbWakeSync(); }); }
+  const fchk = document.getElementById("shareFacesChk");
+  if(fchk){ fchk.checked = localStorage.getItem("imago_share_faces") !== "0"; fchk.addEventListener("change", ()=>{ try{ localStorage.setItem("imago_share_faces", fchk.checked ? "1" : "0"); }catch(e){} say(fchk.checked ? "Visages inclus au prochain partage : cliquez sur 🤝 pour l'appliquer." : "Visages exclus : cliquez sur 🤝 pour retirer l'accès existant au fichier de visages."); }); }
   say("Les vignettes sont fabriquées une seule fois (JPEG : aperçu intégré à la photo), conservées sur cet appareil et partagées via Drive › Imago-Prive › Imago-Vignettes.");
   const run = async (btn, fn)=>{
     const label = btn.textContent; btn.disabled = true; btn.textContent = "⏳ …";
@@ -6774,7 +6878,7 @@ async function shareLibrariesWithPartners(){
     const r = await shareLibrariesWithPartners();
     if(r.cancelled) return;
     const who = r.partners.map(p=> p.email + (p.role === "writer" ? " (contribue)" : " (lecture)")).join(", ");
-    say(r.partners.length ? "Partagé uniquement avec : " + who + "." : "Aucun partenaire de confiance : rien n'est partagé (donnez d'abord accès à votre dossier de photos via « 🤝 Donner accès à un partenaire de confiance »).");
+    say(r.partners.length ? "Vignettes de « " + r.libName + " » partagées uniquement avec : " + who + "." : "Aucun partenaire de confiance : rien n'est partagé (donnez d'abord accès à votre dossier de photos via « 🤝 Donner accès à un partenaire de confiance »).");
     toast(r.changed ? `🤝 Partage mis à jour (${r.changed} changement(s)).` : "🤝 Le partage est déjà conforme à votre liste de partenaires de confiance.", 6000);
   }));
 })();
@@ -7265,7 +7369,7 @@ function fixGalleryOrderIfNeeded(){
 function scheduleGalleryBackgroundFill(grid, rest, offset, token){
   const step = ()=>{
     if(token !== galleryRenderToken) return; // la galerie a été redessinée entre-temps : on abandonne ce remplissage périmé
-    if(HeavyWork.blocked(false)){ setTimeout(step, 300); return; } // menu ☰ ouvert / onglet masqué : on laisse la main, reprise automatique
+    if(HeavyWork.blocked(false, false, true)){ setTimeout(step, 300); return; } // menu ☰ ouvert / onglet masqué : on laisse la main, reprise automatique
     const chunk = rest.slice(offset, offset + GALLERY_BACKGROUND_BATCH);
     if(chunk.length===0) return;
     appendGalleryTiles(grid, chunk);
@@ -14924,6 +15028,14 @@ function mergeFaceRefsObject(o){
   }
   return {added, upgraded};
 }
+/* Références de visages partagées par mes partenaires de confiance (« 🤝 Partager… » avec l'option visages) : fichiers « Imago-Visages.json »
+   partagés AVEC moi. Leur contenu est fusionné sans perte (on n'écrase jamais une référence existante, et une entrée invalide est ignorée) ;
+   le fichier partagé n'est réécrit que si j'ai le droit de le modifier (rôle « contribue »). */
+async function listSharedFaceFiles(){
+  const q = encodeURIComponent(`name='${FACE_DRIVE_FILE}' and sharedWithMe=true and trashed=false`);
+  const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,capabilities(canEdit),owners(emailAddress))&pageSize=20`)).json();
+  return (j.files || []).map(f=> ({id: f.id, canEdit: !!(f.capabilities && f.capabilities.canEdit), owner: (f.owners && f.owners[0] && f.owners[0].emailAddress) || ""}));
+}
 async function syncFaceRefsWithDrive({pullOnly = false} = {}){
   if(!State.drive.token) throw new Error("Connectez-vous d'abord à Drive.");
   const folderId = await ensureFacePrivateFolder();
@@ -14937,6 +15049,15 @@ async function syncFaceRefsWithDrive({pullOnly = false} = {}){
     if(!o || o.v !== 1 || !o.refs || typeof o.refs !== "object") throw new Error("le fichier « " + FACE_DRIVE_FILE + " » de Drive est illisible : rien n'a été modifié, ni sur Drive ni ici");
     const m = mergeFaceRefsObject(o); added += m.added; upgraded += m.upgraded;
   }
+  let sharedFaceFiles = [];
+  try{ sharedFaceFiles = await listSharedFaceFiles(); }catch(e){ console.warn("[Imago] Références de visages partagées illisibles :", e); }
+  for(const f of sharedFaceFiles){
+    try{
+      const o = JSON.parse(await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`)).text());
+      if(!o || o.v !== 1 || !o.refs || typeof o.refs !== "object") continue; // fichier partagé illisible : ignoré, jamais bloquant
+      const m = mergeFaceRefsObject(o); added += m.added; upgraded += m.upgraded;
+    }catch(e){ console.warn("[Imago] Références de visages de " + (f.owner || "un partenaire") + " ignorées :", e); }
+  }
   if(added || upgraded){ saveFaceAlbum(); faceRefVersion++; updateFaceIndexSummary(); }
   const refs = {};
   for(const [k, r] of Object.entries(FaceAlbum.refs)) if(faceRefIsUsable(r)) refs[k] = r;
@@ -14946,6 +15067,11 @@ async function syncFaceRefsWithDrive({pullOnly = false} = {}){
     await uploadOrUpdateToDriveFolder({fileId: found[0] && found[0].id, name: FACE_DRIVE_FILE, mimeType: "application/json", folderId,
       content: JSON.stringify({v: 1, app: "Imago", savedAt: new Date().toISOString(), refs})});
     uploaded = true;
+    for(const f of sharedFaceFiles){ // contributeur : j'enrichis le fichier commun avec mes références (fusionnées avec les siennes)
+      if(!f.canEdit) continue;
+      try{ await uploadOrUpdateToDriveFolder({fileId: f.id, name: FACE_DRIVE_FILE, mimeType: "application/json", folderId: "", content: JSON.stringify({v: 1, app: "Imago", savedAt: new Date().toISOString(), refs})}); }
+      catch(e){ console.warn("[Imago] Fichier de visages partagé non modifiable :", e); }
+    }
   }
   return {added, upgraded, uploaded, total};
 }
