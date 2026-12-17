@@ -1151,6 +1151,7 @@ details.pave .btn{width:100%; margin-bottom:8px;}
   opacity:0; pointer-events:none; transition:opacity .25s ease;
 }
 .toast.show{opacity:1;}
+.toast.top{ bottom:auto; top:calc(12px + env(safe-area-inset-top, 0px)); }
 
 /* Indicateur de "construction en cours" pour le diaporama (utile avec de
    gros catalogues, où la bande de miniatures peut prendre un instant à se
@@ -5683,8 +5684,21 @@ function nextCatalogFileName(){
    2. Toast
    --------------------------------------------------------------- */
 let toastTimer=null;
-function toast(msg, durationMs){
+/* Les messages s'affichent en bas, centrés — exactement là où se trouve le bouton 🎤 flottant (téléphone en portrait). Quand le micro
+   est à l'écran, en bas et près du centre, le message passe EN HAUT ; micro sur un côté (paysage) ou en haut : on garde le bas. */
+function toastAtTop(opts){
+  if(opts && opts.top) return true;
+  const fb = document.getElementById("btnVoiceFloat");
+  if(!fb) return false;
+  const r = fb.getBoundingClientRect();
+  if(!r.width || !r.height) return false; // micro non affiché (autre écran)
+  const micLow = (r.top + r.height / 2) > window.innerHeight / 2;
+  const nearCenter = Math.abs((r.left + r.width / 2) - window.innerWidth / 2) < 260;
+  return micLow && nearCenter;
+}
+function toast(msg, durationMs, opts){
   const el = document.getElementById("toast");
+  el.classList.toggle("top", toastAtTop(opts));
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toastTimer);
@@ -6158,11 +6172,13 @@ const HeavyWork = (()=>{
   };
   [burger, gal].forEach(el=>{ if(el) new MutationObserver(recompute).observe(el, {attributes: true, attributeFilter: ["class"]}); });
   document.addEventListener("visibilitychange", recompute);
+  window.addEventListener("online", recompute);
+  window.addEventListener("offline", recompute);
   recompute();
   const api = {
-    blocked(needGallery){ return st.menuOpen || document.hidden || !!(needGallery && !st.galleryShown); },
-    async idle(needGallery){
-      while(api.blocked(needGallery)) await new Promise(r=>{ st.waiters.push(r); setTimeout(r, 1000); });
+    blocked(needGallery, needNet){ return st.menuOpen || document.hidden || !!(needGallery && !st.galleryShown) || !!(needNet && navigator.onLine === false); },
+    async idle(needGallery, needNet){
+      while(api.blocked(needGallery, needNet)) await new Promise(r=>{ st.waiters.push(r); setTimeout(r, 1000); });
       await yieldToMain();
     }
   };
@@ -6170,12 +6186,17 @@ const HeavyWork = (()=>{
 })();
 
 const driveThumbTiles = new WeakMap();   // case → photo
-const driveThumbVisible = new Set();     // cases visibles qui attendent leur vignette (ordre d'apparition = haut de la planche d'abord)
+const driveThumbTileById = new Map();    // identifiant → case (pour afficher sur place une vignette arrivée en arrière-plan)
+const driveThumbVisible = new Set();     // cases visibles qui attendent leur vignette (haut de la planche d'abord)
 const driveThumbFailed = new Set();      // photos sans vignette Drive utilisable (inutile de réessayer dans cette session)
-let driveThumbObserver = null, driveThumbPumping = false, driveThumbWarned = false;
+let driveThumbObserver = null, driveThumbPumping = false, driveThumbWarned = false, driveThumbRun = null;
+const DRIVE_THUMB_MAX_CONSEC = 6;        // échecs consécutifs avant l'alerte « Drive ne répond plus »
+const THUMB_DONE_QUIPS = ["🖼️ Toutes les vignettes sont là !", "🎉 Galerie complète !", "✨ Les miniatures sont arrivées !", "🥳 Vignettes chargées, bon tri !", "📸 Planche-contact prête !"];
+function driveThumbNeeds(p){ return !!p && !driveThumbFailed.has(p.id) && !p.thumbDataUrl && !p.dataUrl && !p.posterDataUrl && !p.driveThumbDataUrl && !p.hasFullImage; }
+function driveThumbReset(){ driveThumbFailed.clear(); if(driveThumbRun && driveThumbRun.finished) driveThumbRun = null; if(driveThumbRun) driveThumbRun.stopped = false; }
 function watchDriveThumb(tile, p){
   if(!("IntersectionObserver" in window) || driveThumbFailed.has(p.id)) return;
-  driveThumbTiles.set(tile, p);
+  driveThumbTiles.set(tile, p); driveThumbTileById.set(p.id, tile);
   if(!driveThumbObserver){
     driveThumbObserver = new IntersectionObserver(entries=>{
       for(const e of entries){ if(e.isIntersecting) driveThumbVisible.add(e.target); else driveThumbVisible.delete(e.target); }
@@ -6184,12 +6205,13 @@ function watchDriveThumb(tile, p){
   }
   driveThumbObserver.observe(tile);
 }
+class DriveThumbHttpError extends Error { constructor(status){ super("HTTP " + status); this.httpStatus = status; } }
 async function fetchDriveThumbDataUrl(link){
   const url = String(link).replace(/=s\d+(-c)?$/, "=s256"); // le lien se termine par « =s220 » : on demande ~256 px
   const opts = {mode: "cors", credentials: "omit", referrerPolicy: "no-referrer"};
   let r = await fetch(url, opts);
   if((r.status === 401 || r.status === 403) && State.drive.token) r = await fetch(url, {...opts, headers: {Authorization: "Bearer " + State.drive.token}});
-  if(!r.ok) throw new Error("HTTP " + r.status);
+  if(!r.ok) throw new DriveThumbHttpError(r.status);
   const blob = await r.blob();
   if(!/^image\//.test(blob.type)) throw new Error("réponse non image");
   return new Promise((res, rej)=>{ const fr = new FileReader(); fr.onload = ()=> res(fr.result); fr.onerror = ()=> rej(fr.error); fr.readAsDataURL(blob); });
@@ -6202,47 +6224,169 @@ function applyThumbToTile(tile, src, isVideo){
   img.alt = tile.title || ""; img.src = src;
   old.replaceWith(img);
 }
+/* ---- Compteur d'avancement (à droite du nombre d'images de la planche-contact) ---- */
+let driveThumbPillAt = 0, driveThumbPillClear = 0;
+function driveThumbPill(text, kind){
+  let el = document.getElementById("galleryThumbProgress");
+  if(!el){
+    const host = document.getElementById("galleryCount");
+    if(!host) return;
+    el = document.createElement("span"); el.id = "galleryThumbProgress";
+    el.style.cssText = "margin-left:8px; font-size:12px; white-space:nowrap;";
+    host.insertAdjacentElement("afterend", el);
+  }
+  clearTimeout(driveThumbPillClear);
+  el.textContent = text || "";
+  el.style.display = text ? "" : "none";
+  el.style.color = kind === "warn" ? "#ff9a8a" : kind === "ok" ? "#8fe3a1" : "var(--ink-dim)";
+}
+function driveThumbProgress(force){
+  const r = driveThumbRun;
+  if(!r) return;
+  const now = Date.now();
+  if(!force && now - driveThumbPillAt < 250) return; // pas plus de 4 mises à jour par seconde
+  driveThumbPillAt = now;
+  const n = r.done + r.failed, fmt = v=> v.toLocaleString("fr-FR");
+  if(navigator.onLine === false){ driveThumbPill(`⚠ hors connexion — ${fmt(n)} / ${fmt(r.total)}`, "warn"); return; }
+  driveThumbPill(`${r.paused ? "⏸" : "⏳"} Vignettes Drive ${fmt(n)} / ${fmt(r.total)}` + (r.failed ? ` (${r.failed} sans vignette)` : "") + (r.paused ? " — en pause" : ""), "info");
+}
+/* ---- Alertes (déconnexion, réseau, session expirée) ---- */
+const driveThumbAlertAt = {};
+function driveThumbAlert(key, msg, pillText){
+  const now = Date.now();
+  if(driveThumbAlertAt[key] && now - driveThumbAlertAt[key] < 30000) return; // une même alerte au plus toutes les 30 s
+  driveThumbAlertAt[key] = now;
+  driveThumbPill("⚠ " + pillText, "warn");
+  toast("⚠️ " + msg, 9000);
+  try{ if(navigator.vibrate) navigator.vibrate([180, 80, 180]); }catch(e){}
+  logSlow("Vignettes Drive : " + pillText, 0, msg);
+}
+window.addEventListener("offline", ()=>{
+  const r = driveThumbRun;
+  if(r && !r.finished) driveThumbAlert("offline", "Connexion perdue : le chargement des vignettes est suspendu. Il reprendra tout seul au retour du réseau.", "hors connexion — " + (r.done + r.failed) + " / " + r.total);
+});
+window.addEventListener("online", ()=>{
+  const r = driveThumbRun;
+  if(r && !r.finished){ toast("📶 Connexion rétablie : reprise du chargement des vignettes Drive."); delete driveThumbAlertAt.offline; r.stopped = false; driveThumbProgress(true); driveThumbKick(); }
+});
+/* ---- Chargement ---- */
+function driveThumbStartRun(){
+  const need = galleryPhotos().filter(driveThumbNeeds);
+  return {total: need.length, done: 0, failed: 0, background: need, bgPos: 0, consec: 0, refreshed: false, refreshing: null, inflight: new Set(), stopped: false, paused: false, finished: false, idx: null};
+}
 async function driveThumbPump(){
-  const idx = await getDriveMediaIndex();
+  if(!driveThumbRun || driveThumbRun.finished) driveThumbRun = driveThumbStartRun();
+  const r = driveThumbRun;
+  if(!r.total){ r.finished = true; return; }
+  r.stopped = false; r.consec = 0;
+  r.idx = await getDriveMediaIndex();
   const dirty = [];
   const flush = ()=>{ const l = dirty.splice(0); if(l.length) (async()=>{ for(const p of l){ try{ await idbPut("photos", p); }catch(e){} } })(); };
-  const worker = async ()=>{
-    for(;;){
-      await HeavyWork.idle(true);
-      let tile = null;
-      for(const t of driveThumbVisible){ tile = t; break; }
-      if(!tile) break;
-      driveThumbVisible.delete(tile);
-      const p = driveThumbTiles.get(tile);
-      if(!p || !tile.isConnected) continue;
-      if(driveThumbFailed.has(p.id) || p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.driveThumbDataUrl){ driveThumbObserver.unobserve(tile); continue; }
-      const hit = idx.get(catalogLooseKey(p.fileName));
-      if(!hit || !hit.thumbnailLink){ driveThumbFailed.add(p.id); driveThumbObserver.unobserve(tile); continue; }
-      try{
-        p.driveThumbDataUrl = await fetchDriveThumbDataUrl(hit.thumbnailLink);
-        driveThumbObserver.unobserve(tile);
-        applyThumbToTile(tile, p.driveThumbDataUrl, !!p.isVideo);
-        dirty.push(p);
-        if(dirty.length >= 25) flush();
-      }catch(e){
-        driveThumbFailed.add(p.id); driveThumbObserver.unobserve(tile);
+  const next = ()=>{
+    for(const t of driveThumbVisible){
+      driveThumbVisible.delete(t);
+      const p = driveThumbTiles.get(t);
+      if(p && t.isConnected && driveThumbNeeds(p) && !r.inflight.has(p.id)) return {p, tile: t};
+    }
+    while(r.bgPos < r.background.length){ // une fois les cases visibles servies : le reste de la planche, dans l'ordre d'affichage
+      const p = r.background[r.bgPos++];
+      if(driveThumbNeeds(p) && !r.inflight.has(p.id)) return {p, tile: null};
+    }
+    return null;
+  };
+  const requeue = (p, tile)=>{ if(tile && tile.isConnected) driveThumbVisible.add(tile); else r.background.push(p); };
+  const fail = (p, tile)=>{ driveThumbFailed.add(p.id); r.failed++; if(tile && driveThumbObserver) driveThumbObserver.unobserve(tile); };
+  const handle = async ({p, tile})=>{ // traite UNE photo ; renvoie "stop" si le chargement doit s'arrêter
+    if(!tile) tile = driveThumbTileById.get(p.id) || null;
+    const key = catalogLooseKey(p.fileName);
+    const hit = r.idx.get(key);
+    if(!hit || !hit.thumbnailLink){ fail(p, tile); return; }
+    try{
+      p.driveThumbDataUrl = await fetchDriveThumbDataUrl(hit.thumbnailLink);
+      r.done++; r.consec = 0;
+      if(tile && driveThumbObserver) driveThumbObserver.unobserve(tile);
+      if(tile && tile.isConnected) applyThumbToTile(tile, p.driveThumbDataUrl, !!p.isVideo);
+      dirty.push(p);
+      if(dirty.length >= 25) flush();
+      return;
+    }catch(e){
+      const st = e && e.httpStatus;
+      if(navigator.onLine === false){ requeue(p, tile); return; } // alerte « hors connexion » déjà donnée par l'événement ; on attend le retour du réseau
+      if(st === 403 || st === 404){
+        // liens de vignettes périmés (valables quelques heures) : la liste du dossier est relue UNE fois (partagée entre les 4 tâches), puis on retente
+        let cur = r.idx.get(key);
+        if(cur && cur.thumbnailLink !== hit.thumbnailLink){ requeue(p, tile); return; } // déjà renouvelé par une autre tâche
+        if(!r.refreshed && State.drive.token){
+          r.refreshed = true;
+          r.refreshing = (async()=>{ driveMediaIndexPromise = null; r.idx = await getDriveMediaIndex(); })();
+        }
+        if(r.refreshing){
+          try{ await r.refreshing; cur = r.idx.get(key); if(cur && cur.thumbnailLink !== hit.thumbnailLink){ requeue(p, tile); return; } }catch(e2){ /* index illisible : traité comme un échec */ }
+        }
+      }
+      r.consec++;
+      if(st >= 500 || st === 429){ requeue(p, tile); }   // incident passager côté Google : réessayé plus tard
+      else {
+        fail(p, tile);
         console.warn(`[Imago] Vignette Drive indisponible pour "${p.fileName}" :`, e);
-        // Secours : affichage direct du lien (pas de lecture des pixels, donc pas de CORS) ; non mémorisé
-        try{ applyThumbToTile(tile, String(hit.thumbnailLink), !!p.isVideo); const im = tile.querySelector("img"); if(im){ im.referrerPolicy = "no-referrer"; } }catch(e2){}
+        try{ if(tile && tile.isConnected){ applyThumbToTile(tile, String(hit.thumbnailLink), !!p.isVideo); const im = tile.querySelector("img"); if(im) im.referrerPolicy = "no-referrer"; } }catch(e2){} // secours : affichage direct du lien, non mémorisé
         if(!driveThumbWarned){ driveThumbWarned = true; logSlow("Vignettes Drive : lecture directe impossible", 0, String((e && e.message) || e)); }
       }
+      if(r.consec >= DRIVE_THUMB_MAX_CONSEC){
+        r.stopped = true;
+        driveThumbAlert("stalled", !State.drive.token ? "Vous êtes déconnecté de Drive : le chargement des vignettes est arrêté. Reconnectez-vous (menu ☰ → Connexion)."
+          : `Drive ne répond plus (${DRIVE_THUMB_MAX_CONSEC} échecs de suite) : le chargement des vignettes est arrêté. Vérifiez la connexion ou reconnectez-vous à Drive ; il reprendra alors tout seul.`,
+          "interrompu — " + (r.done + r.failed) + " / " + r.total);
+        return "stop";
+      }
+    }
+  };
+  const worker = async ()=>{
+    for(;;){
+      if(r.stopped) return;
+      if(HeavyWork.blocked(true, true)){ r.paused = true; driveThumbProgress(true); }
+      await HeavyWork.idle(true, true);
+      if(r.paused){ r.paused = false; driveThumbProgress(true); }
+      if(r.stopped) return;
+      if((State.drive.tokenExpiresAt && Date.now() > State.drive.tokenExpiresAt) || !State.drive.token){
+        driveThumbAlert("session", "Session Drive expirée ou fermée : les vignettes déjà demandées continuent, mais reconnectez-vous à Drive (menu ☰ → Connexion) pour ouvrir les photos.", "session Drive expirée");
+      }
+      const item = next();
+      if(!item) return;
+      r.inflight.add(item.p.id);
+      let res;
+      try{ res = await handle(item); } finally{ r.inflight.delete(item.p.id); }
+      if(res === "stop") return;
+      driveThumbProgress();
     }
   };
   await Promise.all(Array.from({length: 4}, worker));
   flush();
+  if(r.stopped) return;
+  r.finished = true;
+  const n = r.done;
+  if(n >= 10){
+    driveThumbPill(`✅ ${n.toLocaleString("fr-FR")} vignettes Drive chargées` + (r.failed ? ` (${r.failed} sans vignette)` : ""), "ok");
+    driveThumbPillClear = setTimeout(()=> driveThumbPill(""), 10000);
+    celebrate(true, `${n.toLocaleString("fr-FR")} vignette(s) Drive chargée(s)` + (r.failed ? `, ${r.failed} sans vignette (elles s'ouvriront à la demande).` : "."), 6000, THUMB_DONE_QUIPS);
+  } else {
+    driveThumbPill("");
+  }
 }
 function driveThumbKick(){
-  if(driveThumbPumping || !driveThumbVisible.size) return;
+  if(driveThumbPumping) return;
   if(!State.drive.token || !driveMediaFolderId()) return; // pas encore connecté / catalogue non rattaché à un dossier Drive : on attend (voir la connexion et le chargement du CSV)
+  const r = driveThumbRun;
+  const pending = driveThumbVisible.size || (r && !r.finished && !r.stopped && r.bgPos < r.background.length);
+  if(!pending) return;
   driveThumbPumping = true;
   driveThumbPump()
-    .catch(e=>{ console.warn("[Imago] Vignettes Drive interrompues :", e); })
-    .finally(()=>{ driveThumbPumping = false; if(driveThumbVisible.size && !HeavyWork.blocked(true)) setTimeout(driveThumbKick, 300); });
+    .catch(e=>{ console.warn("[Imago] Vignettes Drive interrompues :", e); driveThumbAlert("error", "Chargement des vignettes interrompu : " + ((e && e.message) || e), "interrompu"); })
+    .finally(()=>{
+      driveThumbPumping = false;
+      const rr = driveThumbRun;
+      if(rr && !rr.stopped && !rr.finished && !HeavyWork.blocked(true, true)) setTimeout(driveThumbKick, 300);
+    });
 }
 
 /* Affiche p.thumbDataUrl immédiatement (perception de vitesse) puis
@@ -15864,7 +16008,7 @@ window.addEventListener("resize", ()=> applyViewerZoom());
       if(de.requestFullscreen && !document.fullscreenElement){
         de.requestFullscreen({navigationUI:"hide"}).then(()=>{ fs=true; }).catch(()=>{ fs=false; });
       }
-      toast("Mode lecture — touchez ✕ pour sortir",2500);
+      toast("Mode lecture — touchez ✕ pour sortir",2500,{top:true}); // en haut : le bas est occupé par 🎤 et 📖
     }else{
       fs=false;
       if(document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(()=>{});
@@ -21306,6 +21450,8 @@ document.getElementById("btnDriveConnect").addEventListener("click", async ()=>{
           return;
         }
         State.drive.token = resp.access_token;
+        State.drive.tokenExpiresAt = Date.now() + ((+resp.expires_in || 3600) * 1000);
+        driveThumbReset(); // nouvelle session : les vignettes en échec sont retentées
         fetchGoogleUserName(); // nom du compte Google, utilisé comme auteur par défaut à l'import
         setDriveBtnState("btnDriveConnect","lblDriveConnect", true, "Connecté");
         toast("Connecté à Google Drive.");
