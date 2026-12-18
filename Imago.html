@@ -5919,13 +5919,19 @@ async function clearPhotosStore(){
    traiter certains signes (parenthèses, espaces, ponctuation) comme quasi
    invisibles, ce qui provoquait des tris totalement contre-intuitifs (un
    fichier qui devrait être en fin de liste se retrouvant en tête). */
+const _natTokCache = new Map(); // découpe mémorisée par nom : un tri de 3 700 photos ne redécoupe plus chaque nom à chaque comparaison
 function naturalCompare(a, b){
   const tokenize = (s)=>{
-    const out = [];
-    String(s||"").replace(/(\d+)|(\D+)/g, (_, digits, rest)=>{
+    const key = String(s||"");
+    let out = _natTokCache.get(key);
+    if(out) return out;
+    out = [];
+    key.replace(/(\d+)|(\D+)/g, (_, digits, rest)=>{
       out.push(digits!==undefined ? {n:parseInt(digits,10)} : {t:(rest||"").toLowerCase()});
       return "";
     });
+    if(_natTokCache.size > 60000) _natTokCache.clear();
+    _natTokCache.set(key, out);
     return out;
   };
   const ax = tokenize(a), bx = tokenize(b);
@@ -6324,7 +6330,7 @@ function driveThumbPill(text, kind){
   el.style.color = kind === "warn" ? "#ff9a8a" : kind === "ok" ? "#8fe3a1" : "var(--ink-dim)";
 }
 function driveThumbCounts(){
-  const all = galleryPhotos(); let n = 0;
+  const all = thumbPhotos(); let n = 0;
   for(const p of all) if(driveThumbHas(p)) n++;
   return {n, total: all.length};
 }
@@ -6546,7 +6552,7 @@ function driveThumbKick(){
   const r = driveThumbRun;
   const running = r && !r.finished;
   // démarre dès qu'il existe des photos sans vignette (pas besoin de faire défiler : l'ordre de la planche est suivi)
-  if(!running && !driveThumbVisible.size && !galleryPhotos().some(driveThumbNeeds)) return;
+  if(!running && !driveThumbVisible.size && !thumbPhotos().some(driveThumbNeeds)) return;
   driveThumbPumping = true;
   driveThumbWakeSync();
   driveThumbPump()
@@ -6745,7 +6751,7 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
   const mb = packs.reduce((a, f)=> a + Number(f.size || 0), 0) / 1048576;
   if(mb > MAP_SYNC_CONFIRM_MB && !confirm(`${packs.length} fichier(s) de vignettes (${mb.toFixed(0)} Mo) sont à télécharger depuis Drive (travail déjà fait par vous ou vos partenaires).\nSur smartphone, privilégiez le Wi-Fi.\n\nContinuer ?`)) return 0;
   const byId = new Map(); // identifiant Drive du fichier → {photo, fichier}
-  for(const p of galleryPhotos()){ const hit = r.idx.get(catalogLooseKey(p.fileName)); if(hit) byId.set(hit.id, {p, hit}); }
+  for(const p of thumbPhotos()){ const hit = r.idx.get(catalogLooseKey(p.fileName)); if(hit) byId.set(hit.id, {p, hit}); }
   let applied = 0, i = 0;
   for(const pk of packs){
     driveThumbPill(`⬇ Vignettes partagées ${++i}/${packs.length}…`, "info");
@@ -6774,7 +6780,7 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
 }
 async function thumbsPushNew(r){ // envoie les vignettes fabriquées ici et pas encore partagées
   if(localStorage.getItem("imago_thumbs_push") === "0") return {tiles: 0, packs: 0};
-  const todo = galleryPhotos().filter(p=> p.driveThumbDataUrl && p.driveThumbFrom === "exif" && !p.driveThumbShared);
+  const todo = thumbPhotos().filter(p=> p.driveThumbDataUrl && p.driveThumbFrom === "exif" && !p.driveThumbShared);
   if(!todo.length) return {tiles: 0, packs: 0};
   const own = await ensureThumbsDriveFolder();
   let target = own;
@@ -7081,6 +7087,10 @@ function renderGrid(){
    (dateAchat = « date cliché »). Un clic sur une image bascule
    vers l'écran principal (visualiseur image par image).
    --------------------------------------------------------------- */
+/* Même ensemble que galleryPhotos() mais SANS tri : le tri par nom « naturel » (découpe en morceaux à chaque comparaison) coûte plusieurs
+   secondes sur smartphone pour 3 700 photos ; or le compteur de vignettes, le bandeau Drive, etc. l'appelaient plusieurs fois par seconde
+   (« Interface figée » de 42 s au journal des lenteurs). Ces usages n'ont pas besoin de l'ordre d'affichage. */
+function thumbPhotos(){ return State.photos.filter(p=> !p.corbeille); }
 function galleryPhotos(){
   return State.photos
     .filter(p=>!p.corbeille)
@@ -22073,7 +22083,7 @@ function loadGisScript(){
     try{
       const gal = document.getElementById("galleryScreen");
       need = !State.drive.token && !!State.drive.clientId && navigator.onLine !== false && !!gal && !gal.classList.contains("hidden")
-             && State.photos.length > 0 && galleryPhotos().some(driveThumbNeeds);
+             && State.photos.length > 0 && thumbPhotos().some(driveThumbNeeds);
     }catch(e){}
     bar.classList.toggle("hidden", !need);
   };
