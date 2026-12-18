@@ -6336,6 +6336,7 @@ function driveThumbStartRun(){
 async function driveThumbPump(){
   if(!driveThumbRun || driveThumbRun.finished) driveThumbRun = driveThumbStartRun();
   const r = driveThumbRun;
+  driveThumbWakeSync(); // le chargement existe maintenant : on demande le verrou d'écran
   if(!r.total){ // rien à fabriquer : on envoie quand même d'éventuelles vignettes en attente (fabriquées hors connexion)
     try{ r.idx = await getDriveMediaIndex(); await thumbsPushNew(r); }catch(e){ console.warn("[Imago] Vignettes : envoi impossible :", e); }
     r.finished = true; return;
