@@ -6272,6 +6272,25 @@ function applyThumbToTile(tile, src, isVideo){
   img.alt = tile.title || ""; img.src = src;
   old.replaceWith(img);
 }
+/* La planche peut être redessinée PENDANT le téléchargement d'une vignette (les 6 tâches en cours = 6 cases noires) : la case captée au départ
+   n'est alors plus dans la page, la nouvelle case (même photo) restait noire et, la photo ayant sa vignette, plus rien ne la repeignait. */
+function driveThumbShow(p, tile, src){
+  const cur = driveThumbTileById.get(p.id);
+  for(const t of new Set([tile, cur])){ if(t && t.isConnected){ applyThumbToTile(t, src, !!p.isVideo); if(driveThumbObserver) driveThumbObserver.unobserve(t); } }
+}
+/* Filet de sécurité : toute case encore noire dont la photo possède déjà sa vignette est repeinte. */
+function driveThumbRepaint(){
+  let n = 0;
+  for(const [id, t] of driveThumbTileById){
+    if(!t.isConnected){ continue; }
+    const p = driveThumbTiles.get(t); if(!p) continue;
+    const src = driveThumbLinks.get(id) || p.driveThumbDataUrl || p.thumbDataUrl || p.posterDataUrl;
+    if(!src) continue;
+    const miss = t.querySelector(".viewer-missing"), vid = t.querySelector("img");
+    if(p.isVideo ? (vid && !vid.getAttribute("src")) : miss){ applyThumbToTile(t, src, !!p.isVideo); n++; }
+  }
+  return n;
+}
 /* ---- Compteur d'avancement : images de la planche qui ont leur vignette / nombre total d'images ---- */
 let driveThumbPillAt = 0, driveThumbPillClear = 0;
 function driveThumbPill(text, kind){
@@ -6344,8 +6363,15 @@ async function driveThumbPump(){
   }
   r.idx = await getDriveMediaIndex();
   // 1) Le travail déjà fait par vous (autre appareil) ou par vos partenaires de confiance : reçu en bloc, sans rien refabriquer
-  try{ r.packed = await thumbsPullPacks(r); }catch(e){ console.warn("[Imago] Vignettes partagées : réception impossible :", e); }
-  if(r.packed){ r.background = galleryPhotos().filter(driveThumbNeeds); r.bgPos = 0; }
+  // Lancé EN PARALLÈLE (avant : on attendait la liste des dossiers + le téléchargement de tous les paquets AVANT la 1re vignette = longue latence
+  // au démarrage). Pendant ce temps les tâches servent déjà les cases visibles ; le reste de la planche attend la fin de la réception
+  // pour ne pas fabriquer ce que les paquets apportent.
+  let packsDone = false;
+  const packsPromise = (async ()=>{
+    try{ r.packed = await thumbsPullPacks(r); }catch(e){ console.warn("[Imago] Vignettes partagées : réception impossible :", e); }
+    if(r.packed){ r.background = galleryPhotos().filter(driveThumbNeeds); r.bgPos = 0; }
+    packsDone = true;
+  })();
   driveThumbProgress(true);
   const next = ()=>{
     for(const t of driveThumbVisible){ // d'abord ce que l'écran montre
@@ -6353,6 +6379,7 @@ async function driveThumbPump(){
       const p = driveThumbTiles.get(t);
       if(p && t.isConnected && driveThumbNeeds(p) && !r.inflight.has(p.id)) return {p, tile: t};
     }
+    if(!packsDone) return "wait"; // paquets partagés en cours de réception : seules les cases visibles sont servies d'ici là
     while(r.bgPos < r.background.length){ // puis toute la planche, dans l'ordre d'affichage
       const p = r.background[r.bgPos++];
       if(driveThumbNeeds(p) && !r.inflight.has(p.id)) return {p, tile: null};
@@ -6380,7 +6407,7 @@ async function driveThumbPump(){
           driveThumbDirty.push(p); if(driveThumbDirty.length >= 25) driveThumbFlush();
           r.done++; r.consec = 0;
           if(tile && driveThumbObserver) driveThumbObserver.unobserve(tile);
-          if(tile && tile.isConnected) applyThumbToTile(tile, du, !!p.isVideo);
+          driveThumbShow(p, tile, du);
           return;
         }
         driveExifNone.add(p.id); // pas d'aperçu dans ce fichier : on passe à la vignette Google
@@ -6405,7 +6432,7 @@ async function driveThumbPump(){
       }
       r.done++; r.consec = 0;
       if(tile && driveThumbObserver) driveThumbObserver.unobserve(tile);
-      if(tile && tile.isConnected) applyThumbToTile(tile, shown, !!p.isVideo);
+      driveThumbShow(p, tile, shown);
       return;
     }catch(e){
       if(navigator.onLine === false){ requeue(p, tile, false); return; } // alerte « hors connexion » déjà donnée par l'événement ; reprise au retour du réseau
@@ -6464,6 +6491,7 @@ async function driveThumbPump(){
         driveThumbAlert("session", "Session Drive expirée ou fermée : les vignettes continuent à se charger, mais reconnectez-vous à Drive (menu ☰ → Connexion) pour ouvrir les photos.", "session Drive expirée");
       }
       const item = next();
+      if(item === "wait"){ await new Promise(res=> setTimeout(res, 250)); continue; }
       if(!item) return;
       r.inflight.add(item.p.id);
       try{ await handle(item); } finally{ r.inflight.delete(item.p.id); }
@@ -6471,14 +6499,17 @@ async function driveThumbPump(){
     }
   };
   await Promise.all(Array.from({length: DRIVE_THUMB_WORKERS}, worker));
+  await packsPromise;
   // Balayage final : des photos remises en file par une tâche alors que les autres avaient déjà fini (ou sorties de l'écran) restaient en noir
   // jusqu'à ce que l'utilisateur déclenche un nouveau passage (clic sur une case). On repasse donc, sans intervention, tant qu'il en reste.
   for(let pass = 0; pass < 6; pass++){
+    try{ driveThumbRepaint(); }catch(e){}
     const left = galleryPhotos().filter(p=> driveThumbNeeds(p) && !r.inflight.has(p.id));
     if(!left.length) break;
     r.background = left; r.bgPos = 0; r.backoff = false;
     await Promise.all(Array.from({length: DRIVE_THUMB_WORKERS}, worker));
   }
+  try{ driveThumbRepaint(); }catch(e){}
   driveThumbFlush();
   // 4) Ce que cet appareil vient de fabriquer est envoyé : les autres appareils / partenaires n'auront plus à le refaire
   try{ await thumbsPushNew(r); }catch(e){ console.warn("[Imago] Vignettes : envoi impossible :", e); }
