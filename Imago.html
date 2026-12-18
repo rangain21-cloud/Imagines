@@ -444,6 +444,10 @@ body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; 
   opacity:0; pointer-events:none; transition:opacity .2s ease;
 }
 .burger-overlay.show{opacity:1; pointer-events:auto;}
+/* Menu ouvert : la planche-contact dessous n'est plus dessinée du tout (sur smartphone, repeindre des milliers de cases sous le menu gelait la page
+   de 30 à 150 s dans le journal des lenteurs). Elle réapparaît à la fermeture, à la même position de défilement. */
+body.burger-open .gallery-grid{ content-visibility:hidden; }
+body.burger-open .gallery-rail{ display:none !important; }
 .burger-panel h2{font-family:var(--font-display); font-weight:400; font-size:20px; color:var(--print-cream); margin:4px 0 18px;}
 .pave{
   background:var(--bg-panel-2); border:1px solid var(--line); border-radius:6px;
@@ -6235,7 +6239,7 @@ const driveThumbLinks = new Map();       // mode « direct » : identifiant → 
 let driveThumbDirect = false;
 try{ driveThumbDirect = (Date.now() - Number(localStorage.getItem("imago_thumb_direct") || 0)) < 14 * 86400000; }catch(e){}
 let driveThumbObserver = null, driveThumbPumping = false, driveThumbWarned = false, driveThumbRun = null, driveThumbBackoffUntil = 0;
-const DRIVE_THUMB_WORKERS = 6;
+const DRIVE_THUMB_WORKERS = (window.matchMedia && matchMedia("(pointer: coarse)").matches) ? 3 : 6; // smartphone : moins de tâches en parallèle
 const driveThumbDirty = [];   // photos à enregistrer dans IndexedDB (par lots)
 function driveThumbFlush(){ const l = driveThumbDirty.splice(0); if(l.length) (async()=>{ for(const p of l){ try{ await idbPut("photos", p); }catch(e){} } })(); }
 const DRIVE_THUMB_BACKOFF_MS = window.__thumbBackoff || 8000;
@@ -6416,6 +6420,7 @@ async function driveThumbPump(){
     if(tile && tile.isConnected) driveThumbVisible.add(tile);
   };
   const handle = async ({p, tile})=>{
+    window.__mark = "vignette " + p.fileName;
     if(!tile) tile = driveThumbTileById.get(p.id) || null;
     const key = catalogLooseKey(p.fileName);
     const hit = r.idx.get(key);
@@ -6554,6 +6559,7 @@ function driveThumbKick(){
   // démarre dès qu'il existe des photos sans vignette (pas besoin de faire défiler : l'ordre de la planche est suivi)
   if(!running && !driveThumbVisible.size && !thumbPhotos().some(driveThumbNeeds)) return;
   driveThumbPumping = true;
+  window.__mark = "démarrage du chargement des vignettes";
   driveThumbWakeSync();
   driveThumbPump()
     .catch(e=>{
@@ -8693,6 +8699,7 @@ function toggleBurger(open){
   const willOpen = (open !== undefined) ? open : !burgerPanel.classList.contains("open");
   burgerPanel.classList.toggle("open", willOpen);
   burgerOverlay.classList.toggle("show", willOpen);
+  document.body.classList.toggle("burger-open", willOpen); // la planche (milliers de cases) n'est plus dessinée sous le menu : voir .burger-open
 }
 document.getElementById("burgerToggle").addEventListener("click", ()=> toggleBurger());
 burgerOverlay.addEventListener("click", ()=> toggleBurger(false));
@@ -11254,6 +11261,15 @@ try{
   }).observe({type: "long-animation-frame", buffered: false});
 }catch(e){}
 /* Chronomètre des fonctions du chargement des vignettes / de la galerie : une exécution synchrone > 400 ms est consignée avec son nom. */
+/* Veilleur : si la page ne répond plus pendant > 3 s (mesuré au réveil d'une minuterie de 500 ms), la dernière étape connue est consignée. */
+window.__mark = "démarrage";
+(function(){
+  let last = performance.now();
+  setInterval(()=>{
+    const now = performance.now(), gap = now - last; last = now;
+    if(gap > 3500) logSlow("Page gelée (veilleur)", gap - 500, "dernière étape : " + window.__mark + (document.body.classList.contains("burger-open") ? " ; menu ouvert" : "") + (document.hidden ? " ; page masquée" : ""));
+  }, 500);
+})();
 function slowWrapAll(names){
   for(const n of names){
     try{
