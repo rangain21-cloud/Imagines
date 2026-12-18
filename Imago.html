@@ -1188,6 +1188,8 @@ details.pave .btn{width:100%; margin-bottom:8px;}
 .gallery-scroll-tip::after{ content:""; position:absolute; right:-5px; top:50%; margin-top:-5px; border:5px solid transparent; border-left-color:var(--copper); border-right:0; }
 /* Ascenseur tactile de la galerie (smartphone / tablette) : l'ascenseur natif y est fin et s'efface ; celui-ci est large, toujours visible,
    se glisse du doigt et affiche le mois (AAAA-MM) comme l'infobulle de la version PC. */
+.drive-reconnect-bar{ flex:0 0 auto; display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; padding:8px 14px; background:rgba(200,120,40,.18); border-bottom:1px solid var(--copper); color:var(--ink); font-size:13px; }
+.drive-reconnect-bar .btn{ min-height:38px; }
 .gallery-rail{ position:fixed; z-index:8900; display:none; width:30px; touch-action:none; -webkit-user-select:none; user-select:none; }
 .gallery-rail::before{ content:""; position:absolute; top:0; bottom:0; right:11px; width:8px; border-radius:4px; background:rgba(0,0,0,.35); border:1px solid var(--line); }
 .gallery-rail .rail-thumb{ position:absolute; right:5px; width:20px; height:56px; border-radius:10px; background:var(--copper); border:2px solid #2a3f33; box-shadow:0 1px 6px rgba(0,0,0,.55); }
@@ -1926,6 +1928,10 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <button class="btn" id="btnGalleryQuickMode" title="Marquer Favori / Art / Concert / Culture / Partition directement sur les miniatures, sans ouvrir les photos (au survol à la souris ; ce bouton sert surtout sur écran tactile)">⚡ Marquage rapide</button>
       <button class="btn" id="btnGallerySelectToggle" title="Sélectionner plusieurs images">☑ Sélectionner</button>
     </div>
+  </div>
+  <div class="drive-reconnect-bar hidden" id="driveReconnectBar" role="alert">
+    <span>☁ Drive n'est pas connecté : les vignettes manquantes ne peuvent pas se charger.</span>
+    <button class="btn copper" id="btnDriveReconnect" type="button">🔌 Connecter à Drive</button>
   </div>
   <div class="gallery-scroll" id="galleryScroll">
     <div class="gallery-grid" id="galleryGrid"></div>
@@ -22044,6 +22050,25 @@ function loadGisScript(){
     document.head.appendChild(s);
   });
 }
+
+/* Bandeau « Connecter à Drive » dans la galerie : après « Reprendre » (ou à l'expiration de la session), plus besoin d'ouvrir le menu ☰ pour se
+   reconnecter. La fenêtre Google exige un geste de l'utilisateur : un seul appui sur le bouton du bandeau suffit. */
+(function(){
+  const bar = document.getElementById("driveReconnectBar"), btn = document.getElementById("btnDriveReconnect");
+  if(!bar || !btn) return;
+  btn.addEventListener("click", ()=> document.getElementById("btnDriveConnect").click());
+  const refresh = ()=>{
+    let need = false;
+    try{
+      const gal = document.getElementById("galleryScreen");
+      need = !State.drive.token && !!State.drive.clientId && navigator.onLine !== false && !!gal && !gal.classList.contains("hidden")
+             && State.photos.length > 0 && galleryPhotos().some(driveThumbNeeds);
+    }catch(e){}
+    bar.classList.toggle("hidden", !need);
+  };
+  setInterval(refresh, 1500);
+  setTimeout(refresh, 600);
+})();
 
 document.getElementById("btnDriveConnect").addEventListener("click", async ()=>{
   if(!State.drive.clientId){
