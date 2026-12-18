@@ -1186,6 +1186,13 @@ details.pave .btn{width:100%; margin-bottom:8px;}
   padding:4px 10px; border-radius:6px; box-shadow:0 2px 10px rgba(0,0,0,.45); white-space:nowrap;
 }
 .gallery-scroll-tip::after{ content:""; position:absolute; right:-5px; top:50%; margin-top:-5px; border:5px solid transparent; border-left-color:var(--copper); border-right:0; }
+/* Ascenseur tactile de la galerie (smartphone / tablette) : l'ascenseur natif y est fin et s'efface ; celui-ci est large, toujours visible,
+   se glisse du doigt et affiche le mois (AAAA-MM) comme l'infobulle de la version PC. */
+.gallery-rail{ position:fixed; z-index:8900; display:none; width:30px; touch-action:none; -webkit-user-select:none; user-select:none; }
+.gallery-rail::before{ content:""; position:absolute; top:0; bottom:0; right:11px; width:8px; border-radius:4px; background:rgba(0,0,0,.35); border:1px solid var(--line); }
+.gallery-rail .rail-thumb{ position:absolute; right:5px; width:20px; height:56px; border-radius:10px; background:var(--copper); border:2px solid #2a3f33; box-shadow:0 1px 6px rgba(0,0,0,.55); }
+.gallery-rail .rail-thumb::after{ content:""; position:absolute; left:5px; right:5px; top:50%; height:10px; margin-top:-5px; border-top:2px solid rgba(26,18,8,.55); border-bottom:2px solid rgba(26,18,8,.55); }
+.gallery-rail.drag .rail-thumb{ background:var(--copper-hi); }
 .hof-save-row{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 10px; }
 .hidden{display:none !important;}
 </style>
@@ -7502,7 +7509,7 @@ function scrollGalleryToTile(id){
   const tip = document.createElement("div");
   tip.className = "gallery-scroll-tip";
   document.body.appendChild(tip);
-  let onBar = false, lastY = 0, hideTimer = null, raf = 0;
+  let onBar = false, lastY = 0, hideTimer = null, raf = 0, railW = 0;
   let byId = null, byIdSize = -1;
   const photoById = id=>{
     if(!byId || byIdSize !== State.photos.length){ byId = new Map(State.photos.map(p=>[p.id,p])); byIdSize = State.photos.length; }
@@ -7528,7 +7535,7 @@ function scrollGalleryToTile(id){
   const show = (label, y)=>{
     tip.textContent = label;
     const r = scroller.getBoundingClientRect();
-    const sb = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+    const sb = Math.max(railW, scroller.offsetWidth - scroller.clientWidth);
     tip.style.display = "block";
     const h = tip.offsetHeight, w = tip.offsetWidth;
     tip.style.left = Math.max(4, r.right - sb - w - 10) + "px";
@@ -7558,6 +7565,55 @@ function scrollGalleryToTile(id){
   }, {passive:true});
   scroller.addEventListener("mouseleave", hide);
   document.addEventListener("mouseup", ()=>{ if(onBar) setTimeout(hide, 600); });
+
+  /* ---- Ascenseur tactile (écran tactile ou petit écran) ---- */
+  const touchMq = window.matchMedia("(pointer: coarse), (max-width: 760px)");
+  const rail = document.createElement("div"), thumb = document.createElement("div");
+  rail.className = "gallery-rail"; thumb.className = "rail-thumb"; rail.appendChild(thumb);
+  document.body.appendChild(rail);
+  let dragging = false;
+  const THUMB_H = 56;
+  const layoutRail = ()=>{
+    const r = scroller.getBoundingClientRect();
+    const visible = touchMq.matches && scroller.offsetParent !== null && r.height > 0 && max() > 0;
+    rail.style.display = visible ? "block" : "none";
+    railW = visible ? 34 : 0;
+    if(!visible) return;
+    rail.style.left = (r.right - 30) + "px"; rail.style.top = r.top + "px"; rail.style.height = r.height + "px";
+    const f = max() ? scroller.scrollTop / max() : 0;
+    thumb.style.top = Math.round(f * Math.max(0, r.height - THUMB_H)) + "px";
+  };
+  const railTo = clientY=>{
+    const r = scroller.getBoundingClientRect();
+    const f = Math.max(0, Math.min(1, (clientY - r.top - THUMB_H / 2) / Math.max(1, r.height - THUMB_H)));
+    scroller.scrollTop = f * max();
+    lastY = clientY;
+    layoutRail();
+    show(monthLabel(tileAt(scroller.scrollTop)), r.top + THUMB_H / 2 + f * Math.max(0, r.height - THUMB_H));
+  };
+  rail.addEventListener("pointerdown", e=>{
+    dragging = true; rail.classList.add("drag");
+    try{ rail.setPointerCapture(e.pointerId); }catch(_){}
+    railTo(e.clientY); e.preventDefault();
+  });
+  rail.addEventListener("pointermove", e=>{ if(dragging){ railTo(e.clientY); e.preventDefault(); } });
+  const endDrag = ()=>{ if(!dragging) return; dragging = false; rail.classList.remove("drag"); setTimeout(hide, 700); };
+  rail.addEventListener("pointerup", endDrag); rail.addEventListener("pointercancel", endDrag);
+  // défilement normal au doigt : le curseur suit, et le mois s'affiche un instant (comme la progression dans le temps sur PC)
+  scroller.addEventListener("scroll", ()=>{
+    if(!touchMq.matches) return;
+    layoutRail();
+    if(dragging) return;
+    const r = scroller.getBoundingClientRect(), f = max() ? scroller.scrollTop / max() : 0;
+    show(monthLabel(tileAt(scroller.scrollTop)), r.top + THUMB_H / 2 + f * Math.max(0, r.height - THUMB_H));
+    hideTimer = setTimeout(hide, 900);
+  }, {passive:true});
+  window.addEventListener("resize", layoutRail);
+  window.addEventListener("orientationchange", layoutRail);
+  const galScreen = document.getElementById("galleryScreen");
+  if(galScreen) new MutationObserver(()=> setTimeout(layoutRail, 0)).observe(galScreen, {attributes:true, attributeFilter:["class"]});
+  if("ResizeObserver" in window){ new ResizeObserver(layoutRail).observe(grid); }
+  setTimeout(layoutRail, 500);
 })();
 document.getElementById("galleryGrid").addEventListener("click", (e)=>{
   if(e.target.closest(".tile-quickbar")) return;
