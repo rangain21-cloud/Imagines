@@ -6258,8 +6258,9 @@ function preloadThumb(link){ // mode « direct » : le navigateur télécharge e
   return new Promise((res, rej)=>{
     const im = new Image();
     im.referrerPolicy = "no-referrer";
-    im.onload = ()=> res(url);
-    im.onerror = ()=> rej(new Error("vignette illisible"));
+    const to = setTimeout(()=>{ im.onload = im.onerror = null; im.src = ""; rej(new Error("vignette : délai dépassé")); }, 25000); // jamais de tâche bloquée à vie
+    im.onload = ()=>{ clearTimeout(to); res(url); };
+    im.onerror = ()=>{ clearTimeout(to); rej(new Error("vignette illisible")); };
     im.src = url;
   });
 }
@@ -6361,7 +6362,9 @@ async function driveThumbPump(){
   const fail = (p, tile)=>{ driveThumbFailed.add(p.id); r.failed++; if(tile && driveThumbObserver) driveThumbObserver.unobserve(tile); };
   const requeue = (p, tile, countTry)=>{
     if(countTry){ const n = (r.tries.get(p.id) || 0) + 1; r.tries.set(p.id, n); if(n > 3){ fail(p, tile); return; } } // 3 reprises au plus par photo
-    if(tile && tile.isConnected) driveThumbVisible.add(tile); else r.background.push(p);
+    // Toujours remise AUSSI en file de fond : une case sortie de l'écran est retirée de driveThumbVisible par l'observateur, et la photo serait « oubliée » (case noire)
+    r.background.push(p);
+    if(tile && tile.isConnected) driveThumbVisible.add(tile);
   };
   const handle = async ({p, tile})=>{
     if(!tile) tile = driveThumbTileById.get(p.id) || null;
@@ -6468,6 +6471,14 @@ async function driveThumbPump(){
     }
   };
   await Promise.all(Array.from({length: DRIVE_THUMB_WORKERS}, worker));
+  // Balayage final : des photos remises en file par une tâche alors que les autres avaient déjà fini (ou sorties de l'écran) restaient en noir
+  // jusqu'à ce que l'utilisateur déclenche un nouveau passage (clic sur une case). On repasse donc, sans intervention, tant qu'il en reste.
+  for(let pass = 0; pass < 6; pass++){
+    const left = galleryPhotos().filter(p=> driveThumbNeeds(p) && !r.inflight.has(p.id));
+    if(!left.length) break;
+    r.background = left; r.bgPos = 0; r.backoff = false;
+    await Promise.all(Array.from({length: DRIVE_THUMB_WORKERS}, worker));
+  }
   driveThumbFlush();
   // 4) Ce que cet appareil vient de fabriquer est envoyé : les autres appareils / partenaires n'auront plus à le refaire
   try{ await thumbsPushNew(r); }catch(e){ console.warn("[Imago] Vignettes : envoi impossible :", e); }
