@@ -1932,6 +1932,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   <div class="drive-reconnect-bar hidden" id="driveReconnectBar" role="alert">
     <span>☁ Drive n'est pas connecté : les vignettes manquantes ne peuvent pas se charger.</span>
     <button class="btn copper" id="btnDriveReconnect" type="button">🔌 Connecter à Drive</button>
+    <button class="btn" id="btnDriveReconnectMenu" type="button" title="Ouvrir le menu ☰">☰ Menu</button>
+    <button class="btn reset" id="btnDriveReconnectLater" type="button" title="Masquer ce bandeau (il reviendra au prochain démarrage)">✕ Plus tard</button>
   </div>
   <div class="gallery-scroll" id="galleryScroll">
     <div class="gallery-grid" id="galleryGrid"></div>
@@ -22056,9 +22058,13 @@ function loadGisScript(){
 (function(){
   const bar = document.getElementById("driveReconnectBar"), btn = document.getElementById("btnDriveReconnect");
   if(!bar || !btn) return;
+  let later = false;
   btn.addEventListener("click", ()=> document.getElementById("btnDriveConnect").click());
+  document.getElementById("btnDriveReconnectMenu").addEventListener("click", ()=> toggleBurger(true));
+  document.getElementById("btnDriveReconnectLater").addEventListener("click", ()=>{ later = true; bar.classList.add("hidden"); });
   const refresh = ()=>{
     let need = false;
+    if(later) return;
     try{
       const gal = document.getElementById("galleryScreen");
       need = !State.drive.token && !!State.drive.clientId && navigator.onLine !== false && !!gal && !gal.classList.contains("hidden")
@@ -22070,18 +22076,12 @@ function loadGisScript(){
   setTimeout(refresh, 600);
 })();
 
-document.getElementById("btnDriveConnect").addEventListener("click", async ()=>{
-  if(!State.drive.clientId){
-    toast("Configurez d'abord votre identifiant client OAuth sur CET appareil (menu ☰ → lien sous les boutons Drive) — ce réglage n'est pas partagé entre vos appareils.");
-    return;
-  }
-  if(!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/i.test(State.drive.clientId)){
-    toast(`⚠ L'identifiant enregistré sur cet appareil ne ressemble pas à un Client ID valide (« ${State.drive.clientId} »). Reconfigurez-le via « Configurer l'identifiant client… ».`);
-    return;
-  }
-  try{
-    await loadGisScript();
-    State.drive.tokenClient = google.accounts.oauth2.initTokenClient({
+/* Client de jeton Google préparé D'AVANCE (script chargé + client créé au démarrage) : au clic, la fenêtre Google s'ouvre aussitôt
+   (avant : chargement du script PUIS création du client PUIS fenêtre = longue attente, et risque de blocage de la fenêtre). */
+let driveTokenClientFor = "";
+function driveTokenClientReady(){ return !!(State.drive.tokenClient && driveTokenClientFor === State.drive.clientId && window.google && google.accounts && google.accounts.oauth2); }
+function buildDriveTokenClient(){
+  State.drive.tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: State.drive.clientId,
       // Scope large (pas drive.file) : nécessaire pour retrouver le dossier IMAGINES
       // que vous avez créé vous-même dans Drive (l'app ne peut voir que ce qu'elle
@@ -22106,6 +22106,26 @@ document.getElementById("btnDriveConnect").addEventListener("click", async ()=>{
         driveThumbKick(); // catalogue déjà affiché avant la connexion : les vignettes manquantes se chargent maintenant
       }
     });
+  driveTokenClientFor = State.drive.clientId;
+}
+function driveTokenClientPrepare(){
+  if(!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/i.test(State.drive.clientId || "") || navigator.onLine === false) return;
+  loadGisScript().then(()=>{ if(!driveTokenClientReady()) buildDriveTokenClient(); }).catch(()=>{});
+}
+setTimeout(driveTokenClientPrepare, 800);
+window.addEventListener("online", ()=> setTimeout(driveTokenClientPrepare, 300));
+
+document.getElementById("btnDriveConnect").addEventListener("click", async ()=>{
+  if(!State.drive.clientId){
+    toast("Configurez d'abord votre identifiant client OAuth sur CET appareil (menu ☰ → lien sous les boutons Drive) — ce réglage n'est pas partagé entre vos appareils.");
+    return;
+  }
+  if(!/^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/i.test(State.drive.clientId)){
+    toast(`⚠ L'identifiant enregistré sur cet appareil ne ressemble pas à un Client ID valide (« ${State.drive.clientId} »). Reconfigurez-le via « Configurer l'identifiant client… ».`);
+    return;
+  }
+  try{
+    if(!driveTokenClientReady()){ toast("Ouverture de la connexion Google…", 2500); await loadGisScript(); buildDriveTokenClient(); }
     State.drive.tokenClient.requestAccessToken();
   }catch(err){
     console.error("Drive — échec de connexion :", err);
