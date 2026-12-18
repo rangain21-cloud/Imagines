@@ -1190,6 +1190,8 @@ details.pave .btn{width:100%; margin-bottom:8px;}
    se glisse du doigt et affiche le mois (AAAA-MM) comme l'infobulle de la version PC. */
 .drive-reconnect-bar{ flex:0 0 auto; display:flex; align-items:center; justify-content:center; gap:12px; flex-wrap:wrap; padding:8px 14px; background:rgba(200,120,40,.18); border-bottom:1px solid var(--copper); color:var(--ink); font-size:13px; }
 .drive-reconnect-bar .btn{ min-height:38px; }
+.drive-btn.attention{ outline:3px solid var(--copper-hi); outline-offset:2px; animation:driveAttention 1s ease-in-out infinite alternate; }
+@keyframes driveAttention{ from{ box-shadow:0 0 0 0 rgba(255,170,80,.0);} to{ box-shadow:0 0 14px 4px rgba(255,170,80,.75);} }
 .gallery-rail{ position:fixed; z-index:8900; display:none; width:30px; touch-action:none; -webkit-user-select:none; user-select:none; }
 .gallery-rail::before{ content:""; position:absolute; top:0; bottom:0; right:11px; width:8px; border-radius:4px; background:rgba(0,0,0,.35); border:1px solid var(--line); }
 .gallery-rail .rail-thumb{ position:absolute; right:5px; width:20px; height:56px; border-radius:10px; background:var(--copper); border:2px solid #2a3f33; box-shadow:0 1px 6px rgba(0,0,0,.55); }
@@ -1931,8 +1933,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
   </div>
   <div class="drive-reconnect-bar hidden" id="driveReconnectBar" role="alert">
     <span>☁ Drive n'est pas connecté : les vignettes manquantes ne peuvent pas se charger.</span>
-    <button class="btn copper" id="btnDriveReconnect" type="button">🔌 Connecter à Drive</button>
-    <button class="btn" id="btnDriveReconnectMenu" type="button" title="Ouvrir le menu ☰">☰ Menu</button>
+    <button class="btn copper" id="btnDriveReconnectMenu" type="button" title="Ouvre le menu ☰ : appuyez sur « Connecter à Drive », la galerie se rouvrira ensuite d'elle-même">☰ Ouvrir le menu pour se connecter</button>
     <button class="btn reset" id="btnDriveReconnectLater" type="button" title="Masquer ce bandeau (il reviendra au prochain démarrage)">✕ Plus tard</button>
   </div>
   <div class="gallery-scroll" id="galleryScroll">
@@ -22056,11 +22057,15 @@ function loadGisScript(){
 /* Bandeau « Connecter à Drive » dans la galerie : après « Reprendre » (ou à l'expiration de la session), plus besoin d'ouvrir le menu ☰ pour se
    reconnecter. La fenêtre Google exige un geste de l'utilisateur : un seul appui sur le bouton du bandeau suffit. */
 (function(){
-  const bar = document.getElementById("driveReconnectBar"), btn = document.getElementById("btnDriveReconnect");
-  if(!bar || !btn) return;
+  const bar = document.getElementById("driveReconnectBar");
+  if(!bar) return;
   let later = false;
-  btn.addEventListener("click", ()=> document.getElementById("btnDriveConnect").click());
-  document.getElementById("btnDriveReconnectMenu").addEventListener("click", ()=> toggleBurger(true));
+  document.getElementById("btnDriveReconnectMenu").addEventListener("click", ()=>{
+    window.__burgerForDrive = true; // la connexion réussie refermera le menu et ramènera à la galerie
+    toggleBurger(true);
+    const c = document.getElementById("btnDriveConnect");
+    if(c){ try{ c.scrollIntoView({block:"center"}); }catch(e){} c.classList.add("attention"); setTimeout(()=> c.classList.remove("attention"), 8000); }
+  });
   document.getElementById("btnDriveReconnectLater").addEventListener("click", ()=>{ later = true; bar.classList.add("hidden"); });
   const refresh = ()=>{
     let need = false;
@@ -22099,11 +22104,23 @@ function buildDriveTokenClient(){
         }
         State.drive.token = resp.access_token;
         State.drive.tokenExpiresAt = Date.now() + ((+resp.expires_in || 3600) * 1000);
-        driveThumbReset(); // nouvelle session : les vignettes en échec sont retentées
-        fetchGoogleUserName(); // nom du compte Google, utilisé comme auteur par défaut à l'import
-        setDriveBtnState("btnDriveConnect","lblDriveConnect", true, "Connecté");
+        try{ setDriveBtnState("btnDriveConnect","lblDriveConnect", true, "Connecté"); }catch(e){ console.warn(e); }
+        try{ document.getElementById("driveReconnectBar").classList.add("hidden"); }catch(e){}
         toast("Connecté à Google Drive.");
-        driveThumbKick(); // catalogue déjà affiché avant la connexion : les vignettes manquantes se chargent maintenant
+        if(window.__burgerForDrive){ window.__burgerForDrive = false; try{ toggleBurger(false); }catch(e){} } // retour à la galerie
+        // Le reste est différé : l'écran se redessine d'abord, et une erreur ici ne peut plus figer ou « noircir » la page
+        setTimeout(()=>{
+          try{ driveThumbReset(); }catch(e){ console.warn("[Imago] driveThumbReset :", e); } // nouvelle session : les vignettes en échec sont retentées
+          try{ fetchGoogleUserName(); }catch(e){ console.warn(e); } // nom du compte Google, utilisé comme auteur par défaut à l'import
+          try{ driveThumbKick(); }catch(e){ console.warn("[Imago] driveThumbKick :", e); } // catalogue déjà affiché avant la connexion : les vignettes manquantes se chargent maintenant
+        }, 400);
+      },
+      error_callback: (err)=>{
+        console.warn("Google OAuth — fenêtre :", err);
+        const t = err && err.type;
+        toast(t === "popup_closed" ? "Fenêtre Google fermée avant la fin de la connexion : appuyez de nouveau sur « Connecter à Drive »."
+            : t === "popup_failed_to_open" ? "Le navigateur a bloqué la fenêtre Google : autorisez les fenêtres surgissantes pour ce site, puis réessayez."
+            : "Connexion Google interrompue (" + (t || "erreur inconnue") + ").");
       }
     });
   driveTokenClientFor = State.drive.clientId;
