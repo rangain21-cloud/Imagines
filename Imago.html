@@ -11238,6 +11238,31 @@ try{ // interface figée (Chrome/Edge/Android ; sans objet sur Firefox/Safari)
     }
   }).observe({entryTypes: ["longtask"]});
 }catch(e){}
+/* Diagnostic « Interface figée » : l'API Long Animation Frames (Chrome 123+) dit CE QUI a occupé le navigateur : script appelant, fonction,
+   temps de mise en page / style (donc dessin de la planche) ou de script. Consigné avec la ligne « Interface figée » du journal. */
+try{
+  let lastLoaf = 0;
+  new PerformanceObserver(list=>{
+    for(const en of list.getEntries()){
+      if(en.duration < SLOW_UI_LOG_MS || Date.now() - lastLoaf < 8000) continue;
+      lastLoaf = Date.now();
+      const sc = (en.scripts || []).slice().sort((a,b)=> b.duration - a.duration).slice(0, 3)
+        .map(x=> `${Math.round(x.duration)} ms ${x.invokerType || ""} ${x.invoker || ""}${x.sourceFunctionName ? " → " + x.sourceFunctionName + "()" : ""}`).join(" | ");
+      const lay = Math.round(en.styleAndLayoutStart ? (en.startTime + en.duration - en.styleAndLayoutStart) : 0);
+      logSlow("Image figée — détail", en.duration, `scripts : ${sc || "aucun"} ; mise en page/style ≈ ${lay} ms ; blocage ${Math.round(en.blockingDuration || 0)} ms`);
+    }
+  }).observe({type: "long-animation-frame", buffered: false});
+}catch(e){}
+/* Chronomètre des fonctions du chargement des vignettes / de la galerie : une exécution synchrone > 400 ms est consignée avec son nom. */
+function slowWrapAll(names){
+  for(const n of names){
+    try{
+      const f = window[n]; if(typeof f !== "function" || f.__slowWrapped) continue;
+      const w = function(){ const t = performance.now(); try{ return f.apply(this, arguments); } finally{ const d = performance.now() - t; if(d > 400) logSlow("Fonction lente : " + n, d, "partie synchrone"); } };
+      w.__slowWrapped = true; window[n] = w;
+    }catch(e){}
+  }
+}
 function openSlowLog(){
   const ov = document.createElement("div"); ov.className = "modal-overlay show";
   ov.innerHTML = '<div class="modal"><div class="modal-head"><h2>Journal des lenteurs</h2><button class="modal-close">×</button></div><div class="modal-body"></div></div>';
@@ -23072,6 +23097,8 @@ pushExitGuard();
    18. Démarrage
    --------------------------------------------------------------- */
 syncFilterControls();
+slowWrapAll(["galleryPhotos","thumbPhotos","renderGallery","renderGrid","driveThumbCounts","driveThumbProgress","driveThumbPill","driveThumbRepaint","driveThumbStartRun",
+  "driveThumbFlush","applyThumbToTile","driveThumbShow","thumbsPullPacks","extractExifThumb","thumbPackParse","refreshTileFlags","populateFilterOptions","fetchGoogleUserName"]);
 loadAll();
 </script>
 <script>
