@@ -250,6 +250,17 @@ body.reading-mode #btnVoiceFloat, body.reading-mode #btnReadFloat{ opacity:.55; 
   max-width:420px; padding:30px;
 }
 .viewer-missing .sub{font-family:var(--font-ui); font-size:12.5px; margin-top:10px; line-height:1.5;}
+/* Bandeau affiché quand le visualiseur ne montre que la VIGNETTE Drive (hors connexion / image complète pas encore récupérée).
+   Purement informatif : pointer-events:none (aucun bouton ni geste n'est gêné), s'estompe tout seul. */
+.viewer-thumb-note{
+  position:absolute; left:50%; bottom:12px; transform:translateX(-50%); z-index:5;
+  max-width:min(92%, 520px); padding:7px 12px; border-radius:16px;
+  background:rgba(13,23,18,.88); border:1px solid var(--line); color:var(--ink-dim);
+  font-family:var(--font-ui); font-size:12px; line-height:1.4; text-align:center;
+  pointer-events:none; animation:viewerThumbNoteFade 9s ease forwards;
+}
+@keyframes viewerThumbNoteFade{0%,70%{opacity:1}100%{opacity:0}}
+body.reading-mode .viewer-thumb-note{display:none !important;}
 /* Superposition affichée sur la vignette d'une grosse vidéo (>5 Mo) tant que
    son contenu complet n'a pas été chargé à la demande (voir
    loadPendingVideoFile) — évite de convertir toutes les vidéos volumineuses
@@ -2107,6 +2118,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         </div>
       </div>
       <button class="nav-btn nav-right" id="navNext" title="Image suivante" aria-label="Image suivante">›</button>
+      <div class="viewer-thumb-note hidden" id="viewerThumbNote" role="status"></div>
     </div>
 
     <div class="viewer-strip hidden" id="viewerStrip">
@@ -6144,6 +6156,7 @@ function requestDriveImage(p){
   const setText = (t, s)=>{ titleEl.textContent = t; subEl.textContent = s; };
   const folder = driveMediaFolderId();
   if(!folder || !isDriveHydratable(p)){ setText(VIEWER_MISSING_DEFAULTS.title, VIEWER_MISSING_DEFAULTS.sub); return; }
+  if(navigator.onLine === false){ setText("📴 Hors connexion : image à récupérer depuis Drive", "« " + p.fileName + " » sera téléchargée depuis « " + driveMediaFolderLabel() + " » dès le retour du réseau. En attendant, ⓘ Information reste utilisable : vous pouvez consulter et modifier ses métadonnées."); return; }
   if(!State.drive.token){ setText("📷 Image à récupérer depuis Drive", "Connectez-vous à Drive (menu ☰ › Connexion) : « " + p.fileName + " » sera alors téléchargée automatiquement depuis « " + driveMediaFolderLabel() + " »."); return; }
   if(driveMissInfo.has(p.id)){ setText("📷 Image non récupérée depuis Drive", driveMissInfo.get(p.id)); return; }
   setText("⏳ Récupération depuis Drive…", "« " + p.fileName + " » est téléchargée à la demande depuis « " + driveMediaFolderLabel() + " ».");
@@ -6156,6 +6169,11 @@ function requestDriveImage(p){
     if(State.selectedId === p.id) renderGrid(); // affiche l'image (ou le message d'échec) si on est toujours sur cette photo
   });
 }
+/* Retour du réseau : si le visualiseur montre une simple vignette, on relance l'affichage (récupération de l'image complète si Drive est connecté). */
+window.addEventListener("online", ()=>{ setTimeout(()=>{ try{
+  const p = getSelected(), wrap = document.getElementById("viewerWrap");
+  if(p && wrap && wrap.getClientRects().length && isDriveHydratable(p)) renderGrid();
+}catch(e){ console.warn("[Imago] reprise visualiseur :", e); } }, 1200); });
 /* Récupération en arrière-plan des premières images du catalogue réellement présentes dans le dossier Drive. */
 let drivePrefetchRunning = false;
 async function prefetchDriveImages(max){
@@ -6959,6 +6977,27 @@ async function shareLibrariesWithPartners(){
    le jeton dans img.dataset évite qu'une réponse arrivée en retard (photo
    déjà changée entre-temps par un swipe rapide) n'écrase la bonne image. */
 let imgLoadToken = 0;
+/* Vignette de secours du visualiseur : la vignette Drive MÉMORISÉE (IndexedDB, disponible sans réseau), à défaut le lien déjà chargé
+   pendant la session, à défaut l'affiche de la vidéo. Avant : le visualiseur l'ignorait et masquait l'image derrière un message bloquant. */
+function viewerFallbackThumb(p){
+  let link = "";
+  try{ link = driveThumbLinks.get(p.id) || ""; }catch(e){}
+  return p.driveThumbDataUrl || p.posterDataUrl || link || "";
+}
+function showViewerThumbNote(p){
+  const el = document.getElementById("viewerThumbNote"); if(!el) return;
+  const driveCase = !!driveMediaFolderId() && isDriveHydratable(p);
+  const online = navigator.onLine !== false;
+  el.textContent = !driveCase
+    ? "Aperçu en miniature : l'image complète n'est pas disponible sur cet appareil."
+    : !online
+      ? "📴 Hors connexion : aperçu en miniature. L'image complète sera récupérée depuis Drive au retour du réseau. Zoom, ⓘ Information et modifications restent possibles."
+      : !State.drive.token
+        ? "☁ Aperçu en miniature. Connectez-vous à Drive (menu ☰) pour récupérer l'image complète."
+        : "⏳ Aperçu en miniature : l'image complète est en cours de récupération depuis Drive…";
+  el.classList.remove("hidden");
+  el.style.animation = "none"; void el.offsetWidth; el.style.animation = ""; // rejoue l'estompage à chaque photo
+}
 function showFullImageInto(img, p){
   const token = "t" + (++imgLoadToken);
   img.dataset.loadToken = token;
@@ -7011,6 +7050,7 @@ function renderGrid(){
   const videoPending = document.getElementById("viewerVideoPending");
   const videoError = document.getElementById("viewerVideoError");
   video.pause();
+  const thumbNote = document.getElementById("viewerThumbNote"); if(thumbNote) thumbNote.classList.add("hidden"); // réaffiché plus bas seulement si on montre une simple vignette
   videoPending.classList.add("hidden");
   videoError.classList.add("hidden"); // état d'erreur réinitialisé à chaque changement de photo — voir viewerVideo.onerror plus bas
   if(video.dataset.currentId !== p.id) ac3ResetUi(); // bandeau « son AC3 » : repart de zéro quand on change de photo (pas lors d'un simple réaffichage)
@@ -7023,7 +7063,7 @@ function renderGrid(){
     delete video.dataset.currentId;
     img.classList.remove("hidden");
     missing.classList.add("hidden");
-    img.src = p.posterDataUrl || "";
+    img.src = p.posterDataUrl || p.driveThumbDataUrl || "";
     const pendingIsAvi = isUnplayableVideoName(p.fileName); // AVI ou MPG : illisibles dans le navigateur
     const pendingFmt = unplayableVideoLabel(p.fileName);
     document.getElementById("btnLoadPendingVideo").innerHTML = pendingIsAvi
@@ -7064,6 +7104,19 @@ function renderGrid(){
     img.classList.remove("hidden");
     missing.classList.add("hidden");
     showFullImageInto(img, p);
+  } else if(viewerFallbackThumb(p)){
+    // Pas d'image complète sur cet appareil (catalogue chargé depuis Drive, ou hors connexion) MAIS une vignette est déjà mémorisée :
+    // on l'affiche dans le visualiseur. Zoom, ‹ ›, Lecture, Voix, Information, Modifier… restent donc utilisables ; l'image complète est
+    // récupérée en arrière-plan dès que Drive est joignable (jamais bloquant). requestDriveImage() ne change plus que le bandeau.
+    video.classList.add("hidden");
+    video.removeAttribute("src");
+    delete video.dataset.currentId;
+    img.classList.remove("hidden");
+    missing.classList.add("hidden");
+    img.dataset.loadToken = "t" + (++imgLoadToken); // invalide un éventuel chargement d'image complète encore en cours pour la photo précédente
+    img.src = viewerFallbackThumb(p);
+    showViewerThumbNote(p);
+    requestDriveImage(p);
   } else {
     video.classList.add("hidden");
     img.classList.add("hidden");
@@ -19213,11 +19266,11 @@ document.getElementById("btnEdit").addEventListener("click", async ()=>{
   // puisque rotation/recadrage dessinent ensuite sur cette image en pleine
   // résolution, pas sur la vignette.
   const edPreviewImg = document.getElementById("edPreviewImg");
-  edPreviewImg.src = p.thumbDataUrl || "";
+  edPreviewImg.src = p.thumbDataUrl || p.driveThumbDataUrl || "";
   const fullDataUrl = await getFullDataUrl(p);
   if(State.selectedId !== p.id) return; // l'utilisateur a changé de photo pendant le chargement
   editDraft.dataUrl = fullDataUrl;
-  edPreviewImg.src = fullDataUrl || p.thumbDataUrl || "";
+  edPreviewImg.src = fullDataUrl || p.thumbDataUrl || p.driveThumbDataUrl || "";
   document.getElementById("edFileName").value = p.fileName || "";
   document.getElementById("edDate").value = toDateTimeLocalValue(p.dateAchat);
   document.getElementById("edSupport").value = normalizeSupport(p.support, p.fileName);
