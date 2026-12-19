@@ -1010,6 +1010,11 @@ details.pave .btn{width:100%; margin-bottom:8px;}
 .info-fav-btn.active{background:var(--copper); color:#1b1108; border-color:var(--copper);}
 .info-fav-btn:hover{border-color:var(--copper-hi);}
 .info-pencil:hover{color:var(--copper-hi);}
+.info-map-edit{margin-top:6px;}
+.info-map-edit input{width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg-panel-2); color:var(--ink); font-family:var(--font-ui); font-size:13px;}
+.info-map-edit input:focus{outline:none; border-color:var(--copper);}
+.info-map-edit-btns{display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 4px;}
+.info-map-edit-btns .btn{padding:5px 10px;}
 .info-inline-edit{display:flex; gap:6px; margin-top:4px;}
 .info-inline-edit input{flex:1; padding:5px 8px; font-size:12.5px; border-radius:var(--radius); background:var(--bg-panel-2); border:1px solid var(--line); color:var(--ink);}
 .info-map{display:block; width:100%; height:180px; border:0; border-radius:6px; margin:2px 0 14px; background:#e8eaed;} /* fond clair type Google Maps — aucun filtre d'inversion, la carte garde ses couleurs d'origine ; bloc pleine largeur, hors de la colonne indentée .info-content */
@@ -11660,7 +11665,7 @@ function applyWindowsProps(rec, exif, row){
   const winModel = winClean(exif.model);
   if(winModel && !has("optique")) rec.optique = winModel;
   if(winRatingStars(exif) >= WIN_FAVORI_MIN_STARS) rec.favori = true;
-  if(!(row && isValidMapUrl(row.map))){
+  if(!(row && hasMapValue(row.map))){
     rec.map = exif.winCommentaire ? winCommentToMapUrl(exif.winCommentaire) : mapUrl(exif, rec.lieu);
   }
 }
@@ -12191,7 +12196,7 @@ function buildOrphanRecordFromCsvRow(row, fileName){
     filterCss: row.filterKey ? (FILTER_PRESETS.find(f=>f.key===row.filterKey)||{}).css || "" : "",
     optique: row.optique || "",
     poids: row.poids ? Number(row.poids) : 0,
-    map: isValidMapUrl(row.map) ? row.map : mapUrlFromLieu(lieu),
+    map: hasMapValue(row.map) ? row.map.trim() : mapUrlFromLieu(lieu), // toute valeur saisie dans map.csv est conservée (lien, « lat, lon » ou texte libre)
     sizeBytes: 0, width:0, height:0, exif:null,
     gpsLat: null, gpsLon: null
   };
@@ -12804,13 +12809,26 @@ function bestMapForLieu(p){
    1) son propre lien s'il est précis ; 2) sinon la valeur la plus fréquente de la rubrique map pour le même lieu ; 3) sinon son lien « query » tel quel.
    from : "own" | "lieu" | "query" | "" (rien). Affichage seulement : la rubrique map de la photo n'est pas modifiée. */
 function effectiveMapFor(p){
-  if(isValidMapUrl(p.map) && !isQueryMapUrl(p.map)) return {url: p.map, from: "own"};
+  const m = (typeof p.map === "string") ? p.map.trim() : "";
+  if(m && !isValidMapUrl(m)) return {url: "", text: m, from: "text"};   // saisie LIBRE (texte, « lat, lon »…) : respectée telle quelle
+  if(m && !isQueryMapUrl(m)) return {url: m, from: "own"};              // lien précis
+  const auto = !m || m === mapUrlFromLieu(p.lieu || "");                // « query » identique à celui que l'appli construit depuis le lieu = automatique
+  if(m && !auto) return {url: m, from: "own"};                          // « query » saisi à la main : respecté (surcharge de l'utilisateur)
   const best = bestMapForLieu(p);
   if(best) return {url: best.url, from: "lieu", count: best.count};
-  if(isValidMapUrl(p.map)) return {url: p.map, from: "query"};
+  if(m) return {url: m, from: "query"};
   return {url: "", from: ""};
 }
-function effectiveMapQuery(p){ const u = effectiveMapFor(p).url; return u ? mapEmbedQueryFromMapField(u) : ""; }
+function effectiveMapQuery(p){
+  const e = effectiveMapFor(p);
+  if(e.from === "text") return e.text;                                  // un texte libre sert lui-même de recherche (aperçu, OpenStreetMap, coordonnées)
+  return e.url ? mapEmbedQueryFromMapField(e.url) : "";
+}
+/* Valeur « automatique » de la rubrique map (même règle que syncMapWithLieu) : coordonnées GPS du fichier, sinon recherche sur le lieu. */
+function autoMapFor(p){
+  return (p.gpsLat != null && p.gpsLon != null) ? mapUrlFromCoords(Number(p.gpsLat), Number(p.gpsLon)) : mapUrlFromLieu(p.lieu || "");
+}
+function hasMapValue(v){ return typeof v === "string" && v.trim() !== ""; }
 function mapEmbedSrcFor(p){
   {
     const q = effectiveMapQuery(p);
@@ -13007,7 +13025,9 @@ async function geocodeCached(text){
   return found;
 }
 async function resolveMapCoords(p){
-  if(p.gpsLat != null && p.gpsLon != null) return {lat: +p.gpsLat, lon: +p.gpsLon, zoom: 15};
+  const em0 = effectiveMapFor(p);
+  if(em0.from === "own"){ const c0 = mapCoordsFromText(effectiveMapQuery(p)); if(c0) return {lat: c0.lat, lon: c0.lon, zoom: 15}; } // coordonnées explicites dans la rubrique map
+  if(p.gpsLat != null && p.gpsLon != null && em0.from !== "text") return {lat: +p.gpsLat, lon: +p.gpsLon, zoom: 15};
   const q = effectiveMapQuery(p);
   const c = mapCoordsFromText(q);
   if(c) return {lat: c.lat, lon: c.lon, zoom: 15};
@@ -19747,7 +19767,11 @@ function renderInfoModal(p){
   const mapEmbedSrc = mapEmbedSrcFor(p);
   destroyInfoMap(); // la carte Leaflet précédente (si elle existe) est libérée avant de redessiner la modale
   const useLeaflet = mapProviderIsLeaflet() && (hasGps || !!mapEmbedSrc);
-  const mapLinkHref = useLeaflet ? osmLinkFor(p) : (hasGps ? mapUrlFromCoords(p.gpsLat, p.gpsLon) : (p.lieu ? mapUrlFromLieu(p.lieu) : null));
+  const _em = effectiveMapFor(p);
+  const mapLinkHref = useLeaflet ? osmLinkFor(p)
+    : (_em.from === "text" ? mapUrlFromLieu(_em.text)
+    : (_em.from === "own" ? _em.url
+    : (hasGps ? mapUrlFromCoords(p.gpsLat, p.gpsLon) : (_em.url || (p.lieu ? mapUrlFromLieu(p.lieu) : null)))));
   const mapLinkLabel = useLeaflet ? "Ouvrir dans OpenStreetMap ↗" : "Ouvrir dans Google Maps ↗";
 
   rows.innerHTML = `
@@ -19817,9 +19841,10 @@ function renderInfoModal(p){
 
     <div class="info-row">
       <div class="info-ic">🗺</div>
-      <div class="info-content">
+      <div class="info-content" id="infoMapBox">
         ${(()=>{
           const em = effectiveMapFor(p);
+          if(em.from === "text") return `<div class="main-line">${escapeHtml(em.text)}</div><div class="sub-line">Saisie libre (texte) : utilisée comme recherche pour l'aperçu de la carte</div>`;
           if(em.from === "lieu") return `<div class="main-line"><a href="${escapeHtml(em.url)}" target="_blank" rel="noopener" class="small-link">${escapeHtml(em.url)}</a></div><div class="sub-line">Valeur la plus fréquente de la rubrique « map » du catalogue pour ce lieu (${em.count} photo${em.count>1?"s":""}), retenue avant une simple recherche « query »</div>`;
           if(isValidMapUrl(p.map)) return `<div class="main-line"><a href="${escapeHtml(p.map)}" target="_blank" rel="noopener" class="small-link">${escapeHtml(p.map)}</a></div>`;
           const fallback = p.lieu ? mapUrlFromLieu(p.lieu) : "";
@@ -19829,6 +19854,7 @@ function renderInfoModal(p){
         })()}
         <div class="sub-line">Map</div>
       </div>
+      <button class="info-pencil" data-edit="map" title="Modifier la rubrique map (saisie libre)">✎</button>
     </div>
 
     <div class="info-row">
@@ -19854,6 +19880,7 @@ function renderInfoModal(p){
   rows.querySelector('[data-edit="personnage"]').addEventListener("click", ()=> startInlineEdit("infoPersonnageText", "personnage", p));
   infoFacesStart(p); // reconnaissance des visages en arrière-plan (ajout automatique des personnages sûrs/probables)
   rows.querySelector('[data-edit="lieu"]').addEventListener("click", ()=> startInlineEdit("infoLieuText", "lieu", p));
+  rows.querySelector('[data-edit="map"]').addEventListener("click", ()=> startMapEdit(p));
   /* Optique : liste déroulante ÉDITABLE (saisie libre + suggestions = valeurs de la rubrique « optique » du catalogue). Même principe que
      Titre/Auteur : enregistrement dès la sortie du champ, sans bouton « Enregistrer ». Le bouton ▾ vide un instant le champ pour que la liste
      complète s'affiche (sinon le navigateur ne propose que les valeurs qui contiennent le texte déjà saisi) ; sans choix, l'ancienne valeur revient. */
@@ -20184,6 +20211,41 @@ function syncMapWithLieu(p, oldLieu, newLieu){
   const wasAutoMap = !p.map || p.map === mapUrlFromLieu(oldLieu);
   if(!wasAutoMap) return;
   p.map = (p.gpsLat!=null && p.gpsLon!=null) ? mapUrlFromCoords(p.gpsLat, p.gpsLon) : mapUrlFromLieu(newLieu);
+}
+/* Rubrique « map » : saisie LIBRE (lien Google Maps, « lat, lon », nom de lieu, texte quelconque), écrite telle quelle dans le catalogue puis dans map.csv.
+   Elle prime sur tout calcul automatique (valeur la plus fréquente du lieu, « query » construit depuis le lieu, GPS). « Automatique » la remet à la valeur
+   déduite du GPS / du lieu ; un champ vidé revient aussi à l'automatique. */
+function startMapEdit(p){
+  const box = document.getElementById("infoMapBox");
+  if(!box || box.querySelector(".info-map-edit")) return;
+  const wrap = document.createElement("div");
+  wrap.className = "info-map-edit";
+  wrap.innerHTML = `<input type="text" autocomplete="off" placeholder="Lien Google Maps, « lat, lon » ou texte libre" value="${escapeHtml(p.map || "")}">
+    <div class="info-map-edit-btns">
+      <button class="btn copper" type="button" data-act="ok">OK</button>
+      <button class="btn" type="button" data-act="auto" title="Revenir à la valeur déduite du GPS ou du lieu">↺ Automatique</button>
+      <button class="btn" type="button" data-act="cancel">Annuler</button>
+    </div>
+    <div class="sub-line">Écrit tel quel dans la rubrique « map » du catalogue (map.csv). Champ vide ou « Automatique » : valeur déduite du GPS ou du lieu.</div>`;
+  box.appendChild(wrap);
+  const input = wrap.querySelector("input"), ok = wrap.querySelector('[data-act="ok"]');
+  input.focus(); input.select();
+  let busy = false;
+  const save = async (val)=>{
+    if(busy) return; busy = true;
+    p.map = val;
+    await idbPut("photos", p);
+    renderGrid();
+    autoBuildCsv();
+    renderInfoModal(p);
+  };
+  ok.addEventListener("click", ()=> save(input.value.trim() || autoMapFor(p)));
+  wrap.querySelector('[data-act="auto"]').addEventListener("click", ()=> save(autoMapFor(p)));
+  wrap.querySelector('[data-act="cancel"]').addEventListener("click", ()=> wrap.remove());
+  input.addEventListener("keydown", e=>{
+    if(e.key === "Enter"){ e.preventDefault(); ok.click(); }
+    else if(e.key === "Escape"){ e.preventDefault(); wrap.remove(); }
+  });
 }
 function startInlineEdit(containerId, field, p){
   const container = document.getElementById(containerId);
@@ -22145,7 +22207,7 @@ async function mergeCsvIntoCatalog(text){
     rec.filterCss = rec.filterKey ? (FILTER_PRESETS.find(f=>f.key===rec.filterKey)||{}).css || "" : "";
     rec.optique = row.optique || rec.optique || "";
     rec.poids = row.poids ? Number(row.poids) : (rec.poids || 0);
-    rec.map = isValidMapUrl(row.map) ? row.map : (isValidMapUrl(rec.map) ? rec.map : mapUrlFromLieu(rec.lieu));
+    rec.map = hasMapValue(row.map) ? row.map.trim() : (hasMapValue(rec.map) ? rec.map : mapUrlFromLieu(rec.lieu));
     rec.titre = row.titre || rec.titre || buildTitre(rec.lieu, rec.personnage);
     await idbPut("photos", rec);
   }
