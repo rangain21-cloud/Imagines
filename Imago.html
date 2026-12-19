@@ -2644,7 +2644,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
           </div>
           <div class="field-row" style="grid-column:1/-1;"><label for="edEtiquette">Étiquette (mots-clés séparés par une virgule)</label><input type="text" class="info-title-input" id="edEtiquette" placeholder="Ajouter une étiquette" style="margin-bottom:0;"></div>
           <div class="field-row" style="grid-column:1/-1;"><label for="edAuteur">Auteur</label><input type="text" id="edAuteur" list="auteurList"></div>
-          <div class="field-row"><label for="edOptique">Caméra</label><input type="text" id="edOptique" placeholder="ex. Apple iPhone 14 Pro"></div>
+          <div class="field-row"><label for="edOptique">Caméra</label><input type="text" id="edOptique" list="optiqueList" autocomplete="off" placeholder="ex. Apple iPhone 14 Pro"></div>
           <div class="field-row">
             <label for="edPoids">Taille</label>
             <div style="display:flex; align-items:center; gap:8px;">
@@ -2688,6 +2688,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <datalist id="titreList"></datalist>
       <datalist id="personnageList"></datalist>
       <datalist id="lieuList"></datalist>
+<datalist id="optiqueList"></datalist>
       <div id="infoContacts"></div>
       <div class="info-divider"></div>
       <div class="info-rows" id="infoRows"></div>
@@ -7498,11 +7499,18 @@ function scheduleGalleryBackgroundFill(grid, rest, offset, token){
   const step = ()=>{
     if(token !== galleryRenderToken) return; // la galerie a été redessinée entre-temps : on abandonne ce remplissage périmé
     if(HeavyWork.blocked(false, false, true)){ setTimeout(step, 300); return; } // menu ☰ ouvert / onglet masqué : on laisse la main, reprise automatique
-    const chunk = rest.slice(offset, offset + GALLERY_BACKGROUND_BATCH);
-    if(chunk.length===0) return;
-    appendGalleryTiles(grid, chunk);
-    const next = offset + GALLERY_BACKGROUND_BATCH;
-    if(next < rest.length) scheduleGalleryBackgroundFill(grid, rest, next, token);
+    // Un appui en attente (bouton, case…) passe AVANT le remplissage : on repousse de 40 ms au lieu de bloquer l'interface.
+    try{ if(navigator.scheduling && navigator.scheduling.isInputPending && navigator.scheduling.isInputPending()){ setTimeout(step, 40); return; } }catch(e){}
+    if(offset >= rest.length) return;
+    // Tranche COURTE (~12 ms) : avant, 40 cases d'un bloc (durée imprévisible sur smartphone). Le reste suit à la tranche suivante.
+    const t0 = performance.now(), frag = document.createDocumentFragment();
+    let o = offset;
+    while(o < rest.length && o - offset < GALLERY_BACKGROUND_BATCH){
+      frag.appendChild(buildGalleryTile(rest[o++]));
+      if(performance.now() - t0 > 12) break;
+    }
+    grid.appendChild(frag);
+    if(o < rest.length) scheduleGalleryBackgroundFill(grid, rest, o, token);
   };
   if("requestIdleCallback" in window) requestIdleCallback(step, {timeout:500});
   else setTimeout(step, 0);
@@ -8476,7 +8484,13 @@ function populateFilterOptions(){
    actuellement) — pratique pour retaper rapidement un titre déjà utilisé
    plus tôt dans la session sans avoir à le retaper en entier. */
 const sessionTitleSuggestions = new Set();
+/* Liste des optiques (rubrique « optique » du catalogue CSV) : valeurs distinctes du catalogue, triées — suggestions du champ 📷 de la modale Infos. */
+function populateOptiqueList(){
+  const dl = document.getElementById("optiqueList");
+  if(dl) dl.innerHTML = uniqueValues("optique").map(t=>`<option value="${escapeHtml(t)}">`).join("");
+}
 function populateInfoModalDatalists(){
+  populateOptiqueList();
   const titreDl = document.getElementById("titreList");
   if(titreDl){
     const titres = new Set(State.photos.filter(p=>!p.corbeille).map(p=>p.titre).filter(Boolean));
@@ -19718,12 +19732,18 @@ function renderInfoModal(p){
     <div class="info-row">
       <div class="info-ic">📷</div>
       <div class="info-content">
-        ${p.optique ? `<div class="main-line">${escapeHtml(p.optique)}</div>` : ""}
-        ${exifLines
-          ? exifLines.filter((l,i)=> !(i===0 && p.optique)).map(l=>`<div class="${p.optique?'sub-line':'main-line'}">${escapeHtml(l)}</div>`).join("")
-          : (p.optique ? "" : `<div class="sub-line">Informations de l'appareil indisponibles pour ce fichier</div>`)}
+        <input type="text" class="info-auteur-input" id="infoOptiqueInput" list="optiqueList" autocomplete="off" placeholder="Choisir ou saisir l'optique (appareil)" value="${escapeHtml(p.optique||"")}">
+        ${(()=>{
+          // Détail EXIF (modèle, f/, vitesse, focale, ISO) sous le champ ; la ligne « marque modèle » n'est pas répétée si elle est identique à l'optique saisie.
+          const same = (p.optique||"").trim().toLowerCase();
+          const lines = (exifLines||[]).filter(l=> l.trim().toLowerCase() !== same);
+          if(lines.length) return lines.map(l=>`<div class="sub-line">${escapeHtml(l)}</div>`).join("");
+          return (!p.optique && !exifLines) ? `<div class="sub-line">Informations de l'appareil indisponibles pour ce fichier</div>` : "";
+        })()}
         ${(!p.optique && !exifLines && exifDiagnosticFiles.has(p.id)) ? `<button class="btn" id="infoDiagnoseExifBtn" type="button" style="margin-top:6px; padding:6px 10px; font-size:12px;">🔍 Diagnostiquer ce fichier</button>` : ""}
+        <div class="sub-line">Optique</div>
       </div>
+      <button class="info-pencil" id="infoOptiqueListBtn" type="button" title="Choisir dans la liste des optiques du catalogue" aria-label="Liste des optiques">▾</button>
     </div>
 
     <div class="info-row">
@@ -19801,6 +19821,36 @@ function renderInfoModal(p){
   rows.querySelector('[data-edit="personnage"]').addEventListener("click", ()=> startInlineEdit("infoPersonnageText", "personnage", p));
   infoFacesStart(p); // reconnaissance des visages en arrière-plan (ajout automatique des personnages sûrs/probables)
   rows.querySelector('[data-edit="lieu"]').addEventListener("click", ()=> startInlineEdit("infoLieuText", "lieu", p));
+  /* Optique : liste déroulante ÉDITABLE (saisie libre + suggestions = valeurs de la rubrique « optique » du catalogue). Même principe que
+     Titre/Auteur : enregistrement dès la sortie du champ, sans bouton « Enregistrer ». Le bouton ▾ vide un instant le champ pour que la liste
+     complète s'affiche (sinon le navigateur ne propose que les valeurs qui contiennent le texte déjà saisi) ; sans choix, l'ancienne valeur revient. */
+  const optInput = document.getElementById("infoOptiqueInput");
+  if(optInput){
+    populateOptiqueList();
+    optInput.onfocus = function(){ if(this.dataset.prev === undefined) this.select(); };
+    optInput.onchange = async ()=>{
+      if(optInput.dataset.prev !== undefined && optInput.value.trim() === "") return; // liste ouverte puis refermée sans choix : on ne vide pas la rubrique
+      p.optique = optInput.value.trim();
+      delete optInput.dataset.prev;
+      await idbPut("photos", p);
+      populateOptiqueList(); // une valeur nouvelle devient aussitôt une suggestion pour les photos suivantes
+      renderGrid();
+      autoBuildCsv();
+    };
+    optInput.onblur = ()=>{
+      if(optInput.dataset.prev === undefined) return;
+      if(optInput.value.trim() === "") optInput.value = optInput.dataset.prev;
+      delete optInput.dataset.prev;
+    };
+    const listBtn = document.getElementById("infoOptiqueListBtn");
+    if(listBtn) listBtn.onclick = ()=>{
+      optInput.dataset.prev = optInput.value;
+      optInput.value = "";
+      optInput.focus();
+      try{ if(optInput.showPicker) optInput.showPicker(); }catch(e){}
+    };
+  }
+
   document.getElementById("infoFavBtn").addEventListener("click", async ()=>{
     // Bouton poussoir "Favori : Oui/Non" — bascule directement la rubrique
     // "favori" du catalogue CSV (même donnée que l'étoile ★ de la barre
@@ -22170,18 +22220,38 @@ function loadGisScript(){
     const c = document.getElementById("btnDriveConnect");
     if(c){ try{ c.scrollIntoView({block:"center"}); }catch(e){} c.classList.add("attention"); setTimeout(()=> c.classList.remove("attention"), 8000); }
   });
-  document.getElementById("btnDriveReconnectLater").addEventListener("click", ()=>{ later = true; bar.classList.add("hidden"); });
+  /* « ✕ Plus tard » : réagit dès le TOUCHER (pointerdown), sans attendre le relâchement ni le « click ». Le bandeau devient invisible sur-le-champ
+     (visibility : aucune remise en page, donc pas de décalage sous le doigt) ; le retrait définitif suit au « click » (ou 400 ms plus tard).
+     Le contrôle périodique est arrêté : plus aucun travail pour ce bandeau jusqu'au prochain démarrage. */
+  let timer = 0;
+  const dismiss = ()=>{
+    if(!later){
+      later = true;
+      bar.style.visibility = "hidden";
+      if(timer){ clearInterval(timer); timer = 0; }
+    }
+    setTimeout(()=> bar.classList.add("hidden"), 400);
+  };
+  const laterBtn = document.getElementById("btnDriveReconnectLater");
+  laterBtn.addEventListener("pointerdown", dismiss, {passive:true});
+  laterBtn.addEventListener("click", ()=>{ dismiss(); bar.classList.add("hidden"); });
+  /* Y a-t-il encore une vignette à charger ? Boucle à sortie anticipée (avant : filter() sur tout le catalogue = tableau de 3 700 éléments recréé toutes les 1,5 s). */
+  const anyThumbNeeded = ()=>{
+    const a = State.photos;
+    for(let i = 0; i < a.length; i++){ const p = a[i]; if(!p.corbeille && driveThumbNeeds(p)) return true; }
+    return false;
+  };
   const refresh = ()=>{
+    if(later || document.hidden) return;
     let need = false;
-    if(later) return;
     try{
       const gal = document.getElementById("galleryScreen");
       need = !State.drive.token && !!State.drive.clientId && navigator.onLine !== false && !!gal && !gal.classList.contains("hidden")
-             && State.photos.length > 0 && thumbPhotos().some(driveThumbNeeds);
+             && State.photos.length > 0 && anyThumbNeeded();
     }catch(e){}
     bar.classList.toggle("hidden", !need);
   };
-  setInterval(refresh, 1500);
+  timer = setInterval(refresh, 1500);
   setTimeout(refresh, 600);
 })();
 
