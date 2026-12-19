@@ -7015,7 +7015,9 @@ function showFullImageInto(img, p){
 }
 
 function renderGrid(){
+  const _t0 = performance.now();
   const list = activePhotos();
+  const _tA = performance.now();
   document.getElementById("resultCount").textContent = list.length
     ? `Image ${State.viewIndex+1} sur ${list.length}`
     : "0 image";
@@ -7136,13 +7138,22 @@ function renderGrid(){
   document.getElementById("viewerFavMark").classList.toggle("show", !!p.favori);
   document.getElementById("gridTitle").textContent = p.fileName || "Image";
 
+  const _tB = performance.now();
   applyViewerZoom();
   updateToolbarState();
-  renderStrip();
+  const _tC = performance.now();
+  renderStrip(list);
+  const _tD = performance.now();
   // Si le panneau Infos est ouvert, il doit toujours refléter l'image
   // actuellement affichée dans le visualiseur — y compris après ‹ › ou un swipe.
-  if(document.getElementById("modalInfo").classList.contains("show")){
+  const infoOpen = document.getElementById("modalInfo").classList.contains("show");
+  if(infoOpen){
     renderInfoModal(p);
+  }
+  const _tE = performance.now();
+  if(_tE - _t0 > 150){ // détail pour le journal des lenteurs : où va le temps ?
+    const r = x => Math.round(x);
+    logSlow("renderGrid — détail", _tE - _t0, `filtre+tri ${r(_tA - _t0)} ms ; image ${r(_tB - _tA)} ms ; zoom/barre d'outils ${r(_tC - _tB)} ms ; bande de vignettes ${r(_tD - _tC)} ms ; modale Infos ${infoOpen ? r(_tE - _tD) + " ms" : "fermée"} ; ${list.length} photo(s)`);
   }
 }
 /* ---------------------------------------------------------------
@@ -7327,7 +7338,7 @@ function buildStripTile(p, isCurrent){
   refreshTileFlags(tile, p);
   return tile;
 }
-function renderStrip(){
+function renderStrip(listArg){
   const strip = document.getElementById("viewerStrip");
   const scroller = document.getElementById("stripScroll");
   if(!strip || !scroller) return;
@@ -7336,7 +7347,7 @@ function renderStrip(){
   if(!State.stripOpen) return;
   // la barre rapide est détachée avant de vider la bande (sinon elle resterait accrochée à une miniature supprimée)
   if(quickBarEl && scroller.contains(quickBarEl)) detachQuickBar();
-  const list = activePhotos();
+  const list = Array.isArray(listArg) ? listArg : activePhotos();
   scroller.textContent = "";
   if(list.length === 0){ return; }
   const idx = Math.max(0, Math.min(State.viewIndex||0, list.length-1));
@@ -12832,22 +12843,44 @@ function mapEmbedQueryFromMapField(url){
 /* Lien de type « query » : simple RECHERCHE TEXTE (…/maps/search/?api=1&query=…), en général reconstruite depuis le lieu à l'import quand le CSV n'avait
    pas d'URL valide — par opposition à un lien précis (coordonnées « ?q=lat,lon », « /maps/place/… », « @lat,lng »). */
 function isQueryMapUrl(v){ return isValidMapUrl(v) && /[?&]query=/i.test(v); }
-function lieuKeyForMap(l){ return String(l || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim(); }
+const _lieuKeyCache = new Map(); // un même lieu revient sur des centaines de photos : normalisé une seule fois (NFD + regex = coûteux sur smartphone)
+function lieuKeyForMap(l){
+  const s = String(l || "");
+  let k = _lieuKeyCache.get(s);
+  if(k === undefined){
+    k = s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+    if(_lieuKeyCache.size > 20000) _lieuKeyCache.clear();
+    _lieuKeyCache.set(s, k);
+  }
+  return k;
+}
 /* Valeur la plus FRÉQUENTE de la rubrique « map » du catalogue (CSV) parmi les photos qui ont le même lieu que p (casse/accents ignorés).
    Seuls les liens précis comptent (pas les « query »). Égalité : la valeur rencontrée en premier. Renvoie {url, count} ou null. */
+let _bestMapIdx = null, _bestMapIdxAt = 0, _bestMapIdxLen = -1;
+/* Index lieu → valeur de map la plus fréquente : UN seul passage sur le catalogue, réutilisé pendant 4 s (affichage seulement : un décalage de
+   quelques secondes sur la fréquence est sans importance). Avant : un passage complet par appel, et la modale Infos en faisait 4 à chaque affichage. */
+function bestMapIndex(){
+  const now = Date.now();
+  if(_bestMapIdx && State.photos.length === _bestMapIdxLen && now - _bestMapIdxAt < 4000) return _bestMapIdx;
+  const per = new Map();
+  for(const q of State.photos){
+    if(q.corbeille || !isValidMapUrl(q.map) || isQueryMapUrl(q.map)) continue;
+    const k = lieuKeyForMap(q.lieu);
+    if(!k) continue;
+    let e = per.get(k);
+    if(!e){ e = {counts: new Map(), best: null}; per.set(k, e); }
+    const u = q.map.trim(), n = (e.counts.get(u) || 0) + 1;
+    e.counts.set(u, n);
+    if(!e.best || n > e.best.count) e.best = {url: u, count: n};
+  }
+  _bestMapIdx = per; _bestMapIdxAt = now; _bestMapIdxLen = State.photos.length;
+  return per;
+}
 function bestMapForLieu(p){
   const key = lieuKeyForMap(p && p.lieu);
   if(!key) return null;
-  const counts = new Map();
-  let best = null;
-  for(const q of State.photos){
-    if(q.corbeille || !isValidMapUrl(q.map) || isQueryMapUrl(q.map)) continue; // filtre bon marché d'abord : la normalisation du lieu n'est faite que pour les candidats
-    if(lieuKeyForMap(q.lieu) !== key) continue;
-    const u = q.map.trim(), n = (counts.get(u) || 0) + 1;
-    counts.set(u, n);
-    if(!best || n > best.count) best = {url: u, count: n};
-  }
-  return best;
+  const e = bestMapIndex().get(key);
+  return e ? e.best : null;
 }
 /* Lien « map » à utiliser pour p — AVANT d'accepter un « query » :
    1) son propre lien s'il est précis ; 2) sinon la valeur la plus fréquente de la rubrique map pour le même lieu ; 3) sinon son lien « query » tel quel.
@@ -19930,7 +19963,8 @@ function renderInfoModal(p){
      complète s'affiche (sinon le navigateur ne propose que les valeurs qui contiennent le texte déjà saisi) ; sans choix, l'ancienne valeur revient. */
   const optInput = document.getElementById("infoOptiqueInput");
   if(optInput){
-    populateOptiqueList();
+    const _odl = document.getElementById("optiqueList");
+    if(_odl && !_odl.options.length) populateOptiqueList();
     optInput.onfocus = function(){ if(this.dataset.prev === undefined) this.select(); };
     optInput.onchange = async ()=>{
       if(optInput.dataset.prev !== undefined && optInput.value.trim() === "") return; // liste ouverte puis refermée sans choix : on ne vide pas la rubrique
@@ -20278,6 +20312,7 @@ function startMapEdit(p){
   const save = async (val)=>{
     if(busy) return; busy = true;
     p.map = val;
+    _bestMapIdx = null; // la fréquence par lieu a changé
     await idbPut("photos", p);
     renderGrid();
     autoBuildCsv();
