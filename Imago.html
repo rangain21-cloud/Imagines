@@ -12780,9 +12780,40 @@ function mapEmbedQueryFromMapField(url){
    mapUrl() ci-dessus), puis en repli à partir de la rubrique "lieu" (simple
    recherche par nom). Renvoie "" si aucune des deux rubriques n'est
    exploitable — c'est alors le seul cas où l'aperçu n'est pas affiché. */
+/* Lien de type « query » : simple RECHERCHE TEXTE (…/maps/search/?api=1&query=…), en général reconstruite depuis le lieu à l'import quand le CSV n'avait
+   pas d'URL valide — par opposition à un lien précis (coordonnées « ?q=lat,lon », « /maps/place/… », « @lat,lng »). */
+function isQueryMapUrl(v){ return isValidMapUrl(v) && /[?&]query=/i.test(v); }
+function lieuKeyForMap(l){ return String(l || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim(); }
+/* Valeur la plus FRÉQUENTE de la rubrique « map » du catalogue (CSV) parmi les photos qui ont le même lieu que p (casse/accents ignorés).
+   Seuls les liens précis comptent (pas les « query »). Égalité : la valeur rencontrée en premier. Renvoie {url, count} ou null. */
+function bestMapForLieu(p){
+  const key = lieuKeyForMap(p && p.lieu);
+  if(!key) return null;
+  const counts = new Map();
+  let best = null;
+  for(const q of State.photos){
+    if(q.corbeille || !isValidMapUrl(q.map) || isQueryMapUrl(q.map)) continue; // filtre bon marché d'abord : la normalisation du lieu n'est faite que pour les candidats
+    if(lieuKeyForMap(q.lieu) !== key) continue;
+    const u = q.map.trim(), n = (counts.get(u) || 0) + 1;
+    counts.set(u, n);
+    if(!best || n > best.count) best = {url: u, count: n};
+  }
+  return best;
+}
+/* Lien « map » à utiliser pour p — AVANT d'accepter un « query » :
+   1) son propre lien s'il est précis ; 2) sinon la valeur la plus fréquente de la rubrique map pour le même lieu ; 3) sinon son lien « query » tel quel.
+   from : "own" | "lieu" | "query" | "" (rien). Affichage seulement : la rubrique map de la photo n'est pas modifiée. */
+function effectiveMapFor(p){
+  if(isValidMapUrl(p.map) && !isQueryMapUrl(p.map)) return {url: p.map, from: "own"};
+  const best = bestMapForLieu(p);
+  if(best) return {url: best.url, from: "lieu", count: best.count};
+  if(isValidMapUrl(p.map)) return {url: p.map, from: "query"};
+  return {url: "", from: ""};
+}
+function effectiveMapQuery(p){ const u = effectiveMapFor(p).url; return u ? mapEmbedQueryFromMapField(u) : ""; }
 function mapEmbedSrcFor(p){
-  if(isValidMapUrl(p.map)){
-    const q = mapEmbedQueryFromMapField(p.map);
+  {
+    const q = effectiveMapQuery(p);
     if(q) return `https://www.google.com/maps?q=${encodeURIComponent(q)}&z=15&output=embed`;
   }
   if(p.lieu) return `https://www.google.com/maps?q=${encodeURIComponent(p.lieu)}&z=12&output=embed`;
@@ -12977,7 +13008,7 @@ async function geocodeCached(text){
 }
 async function resolveMapCoords(p){
   if(p.gpsLat != null && p.gpsLon != null) return {lat: +p.gpsLat, lon: +p.gpsLon, zoom: 15};
-  const q = isValidMapUrl(p.map) ? mapEmbedQueryFromMapField(p.map) : "";
+  const q = effectiveMapQuery(p);
   const c = mapCoordsFromText(q);
   if(c) return {lat: c.lat, lon: c.lon, zoom: 15};
   const tries = [];
@@ -12994,7 +13025,7 @@ async function resolveMapCoords(p){
 }
 function osmLinkFor(p){
   if(p.gpsLat != null && p.gpsLon != null) return `https://www.openstreetmap.org/?mlat=${p.gpsLat}&mlon=${p.gpsLon}#map=15/${p.gpsLat}/${p.gpsLon}`;
-  const q = (isValidMapUrl(p.map) ? mapEmbedQueryFromMapField(p.map) : "") || p.lieu || "";
+  const q = effectiveMapQuery(p) || p.lieu || "";
   const c = mapCoordsFromText(q);
   if(c) return `https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=15/${c.lat}/${c.lon}`;
   return q ? "https://www.openstreetmap.org/search?query=" + encodeURIComponent(q) : null;
@@ -19788,6 +19819,8 @@ function renderInfoModal(p){
       <div class="info-ic">🗺</div>
       <div class="info-content">
         ${(()=>{
+          const em = effectiveMapFor(p);
+          if(em.from === "lieu") return `<div class="main-line"><a href="${escapeHtml(em.url)}" target="_blank" rel="noopener" class="small-link">${escapeHtml(em.url)}</a></div><div class="sub-line">Valeur la plus fréquente de la rubrique « map » du catalogue pour ce lieu (${em.count} photo${em.count>1?"s":""}), retenue avant une simple recherche « query »</div>`;
           if(isValidMapUrl(p.map)) return `<div class="main-line"><a href="${escapeHtml(p.map)}" target="_blank" rel="noopener" class="small-link">${escapeHtml(p.map)}</a></div>`;
           const fallback = p.lieu ? mapUrlFromLieu(p.lieu) : "";
           return fallback
