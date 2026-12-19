@@ -11328,7 +11328,7 @@ try{
       const sc = (en.scripts || []).slice().sort((a,b)=> b.duration - a.duration).slice(0, 3)
         .map(x=> `${Math.round(x.duration)} ms ${x.invokerType || ""} ${x.invoker || ""}${x.sourceFunctionName ? " → " + x.sourceFunctionName + "()" : ""}`).join(" | ");
       const lay = Math.round(en.styleAndLayoutStart ? (en.startTime + en.duration - en.styleAndLayoutStart) : 0);
-      logSlow("Image figée — détail", en.duration, `scripts : ${sc || "aucun"} ; mise en page/style ≈ ${lay} ms ; blocage ${Math.round(en.blockingDuration || 0)} ms`);
+      logSlow("Image figée — détail", en.duration, `scripts : ${sc || "aucun"} ; mise en page/style ≈ ${lay} ms ; blocage ${Math.round(en.blockingDuration || 0)} ms${slowMemLabel()}`);
     }
   }).observe({type: "long-animation-frame", buffered: false});
 }catch(e){}
@@ -11339,8 +11339,52 @@ window.__mark = "démarrage";
   let last = performance.now();
   setInterval(()=>{
     const now = performance.now(), gap = now - last; last = now;
-    if(gap > 3500) logSlow("Page gelée (veilleur)", gap - 500, "dernière étape : " + window.__mark + (document.body.classList.contains("burger-open") ? " ; menu ouvert" : "") + (document.hidden ? " ; page masquée" : ""));
+    if(gap > 3500) logSlow("Page gelée (veilleur)", gap - 500, "dernière étape : " + window.__mark + (document.body.classList.contains("burger-open") ? " ; menu ouvert" : "") + (document.hidden ? " ; page masquée" : "") + slowMemLabel());
   }, 500);
+})();
+/* ---- Boîte noire ---------------------------------------------------------------------------------------------------------------------
+   Le journal des lenteurs est écrit PAR la page : si le système tue l'onglet (mémoire saturée, fréquent sur smartphone avec des milliers de
+   vignettes), la page ne peut plus rien écrire → « rien dans le journal ». Ici, l'état est donc noté toutes les 2 s (localStorage, quelques
+   octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
+   encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
+const BLACKBOX_KEY = "imago_blackbox";
+let blackboxSid = "";
+try{ blackboxSid = sessionStorage.getItem("imago_sid") || ""; if(!blackboxSid){ blackboxSid = Math.random().toString(36).slice(2, 10); sessionStorage.setItem("imago_sid", blackboxSid); } }catch(e){}
+function slowMemLabel(){
+  try{
+    const m = performance.memory;
+    if(m && m.usedJSHeapSize) return ` ; mémoire JS ≈ ${Math.round(m.usedJSHeapSize / 1048576)} Mo sur ${Math.round(m.jsHeapSizeLimit / 1048576)} Mo`;
+  }catch(e){}
+  return "";
+}
+(function(){
+  try{
+    const prev = JSON.parse(localStorage.getItem(BLACKBOX_KEY) || "null");
+    // « vivante » + (silence depuis plus de 5 s, ou même onglet) : un autre onglet Imago encore actif bat toutes les 2 s et n'est donc pas signalé
+    if(prev && prev.alive && (Date.now() - (prev.t || 0) > 5000 || prev.sid === blackboxSid)){
+      const detail = `dernier signe de vie : ${prev.at || "?"} ; dernière étape : ${prev.mark || "?"}`
+        + (prev.heap ? ` ; mémoire JS ≈ ${prev.heap} Mo sur ${prev.limit} Mo` : "")
+        + ` ; ${prev.photos || 0} photo(s) en mémoire ; vignettes : ${prev.done || 0} fabriquées, ${prev.packed || 0} reçues, ${prev.failed || 0} échecs, ${prev.inflight || 0} en cours`
+        + ` ; page ${prev.visible ? "visible" : "masquée"}`;
+      logSlow("Session précédente interrompue brutalement", 0, detail);
+      setTimeout(()=>{ try{ toast("⚠️ La session précédente s'est arrêtée brutalement (page tuée par le navigateur ?). Détail dans le journal des lenteurs.", 9000); }catch(e){} }, 2500);
+    }
+  }catch(e){}
+  const beat = (alive)=>{
+    try{
+      const m = performance.memory || {}, r = (typeof driveThumbRun !== "undefined") ? driveThumbRun : null;
+      localStorage.setItem(BLACKBOX_KEY, JSON.stringify({
+        alive, sid: blackboxSid, t: Date.now(), at: localDateTimeFromTimestamp(Date.now()), mark: window.__mark,
+        heap: m.usedJSHeapSize ? Math.round(m.usedJSHeapSize / 1048576) : 0, limit: m.jsHeapSizeLimit ? Math.round(m.jsHeapSizeLimit / 1048576) : 0,
+        photos: State.photos.length, done: r ? r.done : 0, packed: r ? r.packed : 0, failed: r ? r.failed : 0, inflight: r ? r.inflight.size : 0,
+        visible: !document.hidden
+      }));
+    }catch(e){}
+  };
+  beat(true);
+  setInterval(()=>{ if(!document.hidden) beat(true); }, 2000);
+  window.addEventListener("pagehide", ()=> beat(false));
+  document.addEventListener("visibilitychange", ()=> beat(!document.hidden));
 })();
 function slowWrapAll(names){
   for(const n of names){
