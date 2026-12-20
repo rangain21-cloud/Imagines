@@ -6606,10 +6606,15 @@ async function driveThumbPump(){
   r.finished = true;
   // Bilan « mode avion » : une vignette affichée en direct depuis Google n'est PAS conservée sur l'appareil → case noire hors connexion.
   try{
-    let fragile = 0;
+    let fragile = 0, kept = 0, none = 0, all = 0;
     for(const p of State.photos){
-      if(!p.corbeille && !p.driveThumbDataUrl && !p.thumbDataUrl && !p.posterDataUrl && !p.hasFullImage && driveThumbLinks.has(p.id)) fragile++;
+      if(p.corbeille) continue;
+      all++;
+      if(p.driveThumbDataUrl || p.thumbDataUrl || p.posterDataUrl || p.hasFullImage) kept++;
+      else if(driveThumbLinks.has(p.id)) fragile++;
+      else none++;
     }
+    logSlow("Vignettes : bilan du chargement", 0, `${kept.toLocaleString("fr-FR")} / ${all.toLocaleString("fr-FR")} conservées sur cet appareil (visibles en mode avion) ; ${fragile.toLocaleString("fr-FR")} en affichage direct non conservé ; ${none.toLocaleString("fr-FR")} sans vignette ; reçues des paquets ${r.packed || 0}, fabriquées ici ${r.done || 0}, échecs ${r.failed || 0}`);
     if(fragile){
       const msg = `${fragile.toLocaleString("fr-FR")} vignette(s) affichées en direct depuis Google ne sont pas conservées : elles seront noires hors connexion. Menu ☰ → « Fabriquer les vignettes pour le mode avion »`;
       logSlow("Vignettes non conservées hors connexion", 0, `${msg} ; aperçus EXIF ${driveExifDisabled ? "désactivés (téléchargement partiel refusé)" : "indisponibles pour ces fichiers"} ; mode direct ${driveThumbDirect ? "actif" : "inactif"} ; Range ${driveRangeRefused ? "refusé (repli sans Range)" : "accepté"}`);
@@ -6890,7 +6895,11 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
   }
   if(!packs.length) return 0;
   const mb = packs.reduce((a, f)=> a + Number(f.size || 0), 0) / 1048576;
-  if(mb > MAP_SYNC_CONFIRM_MB && !confirm(`${packs.length} fichier(s) de vignettes (${mb.toFixed(0)} Mo) sont à télécharger depuis Drive (travail déjà fait par vous ou vos partenaires).\nSur smartphone, privilégiez le Wi-Fi.\n\nContinuer ?`)) return 0;
+  if(mb > MAP_SYNC_CONFIRM_MB && !confirm(`${packs.length} fichier(s) de vignettes (${mb.toFixed(0)} Mo) sont à télécharger depuis Drive (travail déjà fait par vous ou vos partenaires).\nSur smartphone, privilégiez le Wi-Fi.\n\nContinuer ?`)){
+    logSlow("Vignettes partagées : réception refusée", 0, `${packs.length} paquet(s), ${mb.toFixed(0)} Mo : confirmation refusée, rien n'a été téléchargé`);
+    return 0;
+  }
+  const _tPull = performance.now();
   const byId = new Map(); // identifiant Drive du fichier → {photo, fichier}
   for(const p of thumbPhotos()){ const hit = r.idx.get(catalogLooseKey(p.fileName)); if(hit) byId.set(hit.id, {p, hit}); }
   let applied = 0, i = 0;
@@ -6919,6 +6928,7 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
     driveThumbFlush();
     imported.add(pk.id); thumbsSaveImported(imported); // paquet traité : jamais retéléchargé
   }
+  logSlow("Vignettes partagées : réception", performance.now() - _tPull, `${applied.toLocaleString("fr-FR")} vignette(s) appliquée(s) et conservée(s) à partir de ${packs.length} paquet(s) (${mb.toFixed(0)} Mo)`);
   return applied;
 }
 async function thumbsPushNew(r){ // envoie les vignettes fabriquées ici et pas encore partagées
