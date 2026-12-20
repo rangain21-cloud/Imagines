@@ -6904,7 +6904,9 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
       const e = byId.get(it.k);
       if(!e) continue; // fichier absent de MA bibliothèque (autre catalogue) : ignoré
       const {p, hit} = e;
-      if(driveThumbHas(p)) continue;
+      // Seule une vignette CONSERVÉE (ou une image locale) dispense de la vignette du paquet. Un affichage « direct » de cette session (driveThumbLinks) n'est pas
+      // conservé : avant, la photo était ignorée ET le paquet marqué comme importé → jamais retéléchargé, cases noires hors connexion.
+      if(p.driveThumbDataUrl || p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.hasFullImage) continue;
       if(it.mt && hit.modifiedTime && it.mt !== hit.modifiedTime) continue; // fichier modifié depuis : vignette périmée
       p.driveThumbDataUrl = await blobToDataUrl(it.blob);
       p.driveThumbMt = it.mt || ""; p.driveThumbFrom = "pack"; p.driveThumbShared = true; // déjà sur Drive : jamais renvoyée
