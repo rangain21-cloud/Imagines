@@ -6885,17 +6885,26 @@ async function listSharedFolders(name){ // dossiers de ce nom que d'autres compt
 }
 function thumbsImported(){ try{ return new Set(JSON.parse(localStorage.getItem("imago_thumbs_imported") || "[]")); }catch(e){ return new Set(); } }
 function thumbsSaveImported(set){ try{ localStorage.setItem("imago_thumbs_imported", JSON.stringify([...set])); }catch(e){} }
-async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
+async function thumbsPullPacks(r, opts = {}){ // renvoie le nombre de vignettes appliquées ; r.pullStats explique le résultat
+  const st = r.pullStats = {folders: [], listed: 0, already: 0, items: 0, noMatch: 0, hadThumb: 0, stale: 0, applied: 0, refused: false, mb: 0};
   const own = await ensureThumbsDriveFolder();
   const legacy = await ensureThumbsRootFolder(); // ancienne organisation « tout dans un seul dossier » : paquets déjà envoyés, encore lus
   let shared = []; try{ shared = await listSharedLibraryFolders(driveMediaFolderId()); }catch(e){ console.warn("[Imago] Dossiers partagés illisibles :", e); }
-  const imported = thumbsImported(), packs = [];
-  for(const fid of [own, legacy, ...shared.map(f=> f.id)]){
-    for(const pk of await mapsDriveListPacks(fid, "vignettes-")) if(!imported.has(pk.id)) packs.push(pk);
+  const imported = thumbsImported(), packs = [], seen = new Set();
+  const where = [["dossier de cette bibliothèque", own], ["racine Imago-Vignettes", legacy], ...shared.map(f=> ["partagé par " + (f.owner || f.name), f.id])];
+  for(const [label, fid] of where){
+    const list = await mapsDriveListPacks(fid, "vignettes-");
+    st.folders.push(`${label} : ${list.length} paquet(s)`);
+    for(const pk of list){
+      if(seen.has(pk.id)) continue; seen.add(pk.id); st.listed++;
+      if(imported.has(pk.id) && !opts.force){ st.already++; continue; } // déjà reçu sur cet appareil (sauf relecture demandée)
+      packs.push(pk);
+    }
   }
   if(!packs.length) return 0;
-  const mb = packs.reduce((a, f)=> a + Number(f.size || 0), 0) / 1048576;
+  const mb = st.mb = packs.reduce((a, f)=> a + Number(f.size || 0), 0) / 1048576;
   if(mb > MAP_SYNC_CONFIRM_MB && !confirm(`${packs.length} fichier(s) de vignettes (${mb.toFixed(0)} Mo) sont à télécharger depuis Drive (travail déjà fait par vous ou vos partenaires).\nSur smartphone, privilégiez le Wi-Fi.\n\nContinuer ?`)){
+    st.refused = true;
     logSlow("Vignettes partagées : réception refusée", 0, `${packs.length} paquet(s), ${mb.toFixed(0)} Mo : confirmation refusée, rien n'a été téléchargé`);
     return 0;
   }
@@ -6910,13 +6919,14 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
     try{ items = await thumbPackParse(blob); }catch(e){ console.warn("[Imago] Paquet de vignettes ignoré :", pk.name, e); }
     let k = 0;
     for(const it of items){
+      st.items++;
       const e = byId.get(it.k);
-      if(!e) continue; // fichier absent de MA bibliothèque (autre catalogue) : ignoré
+      if(!e){ st.noMatch++; continue; } // fichier absent de MA bibliothèque (autre catalogue) : ignoré
       const {p, hit} = e;
       // Seule une vignette CONSERVÉE (ou une image locale) dispense de la vignette du paquet. Un affichage « direct » de cette session (driveThumbLinks) n'est pas
       // conservé : avant, la photo était ignorée ET le paquet marqué comme importé → jamais retéléchargé, cases noires hors connexion.
-      if(p.driveThumbDataUrl || p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.hasFullImage) continue;
-      if(it.mt && hit.modifiedTime && it.mt !== hit.modifiedTime) continue; // fichier modifié depuis : vignette périmée
+      if(p.driveThumbDataUrl || p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.hasFullImage){ st.hadThumb++; continue; }
+      if(it.mt && hit.modifiedTime && it.mt !== hit.modifiedTime){ st.stale++; continue; } // fichier modifié depuis : vignette périmée
       p.driveThumbDataUrl = await blobToDataUrl(it.blob);
       p.driveThumbMt = it.mt || ""; p.driveThumbFrom = "pack"; p.driveThumbShared = true; // déjà sur Drive : jamais renvoyée
       applied++; driveThumbDirty.push(p);
@@ -6928,8 +6938,36 @@ async function thumbsPullPacks(r){ // renvoie le nombre de vignettes appliquées
     driveThumbFlush();
     imported.add(pk.id); thumbsSaveImported(imported); // paquet traité : jamais retéléchargé
   }
-  logSlow("Vignettes partagées : réception", performance.now() - _tPull, `${applied.toLocaleString("fr-FR")} vignette(s) appliquée(s) et conservée(s) à partir de ${packs.length} paquet(s) (${mb.toFixed(0)} Mo)`);
+  st.applied = applied;
+  logSlow("Vignettes partagées : réception", performance.now() - _tPull, `${applied.toLocaleString("fr-FR")} vignette(s) appliquée(s) et conservée(s) à partir de ${packs.length} paquet(s) (${mb.toFixed(0)} Mo) ; ${st.items} dans les paquets : ${st.noMatch} d'une autre bibliothèque, ${st.hadThumb} déjà conservées, ${st.stale} périmées`);
   return applied;
+}
+/* Explique un « 0 reçue » : où l'appli a cherché, ce qu'elle a trouvé, et les autres bibliothèques de vignettes présentes sur Drive. */
+async function thumbsExplainNoResult(st){
+  let libs = "";
+  try{
+    const root = await ensureThumbsRootFolder();
+    const q = encodeURIComponent(`'${root}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+    const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,properties)&pageSize=20`)).json();
+    const parts = [];
+    for(const f of (j.files || []).slice(0, 8)){
+      const n = (await mapsDriveListPacks(f.id, "vignettes-")).length;
+      parts.push(`« ${f.name} » (bibliothèque …${String((f.properties && f.properties.imagoMedia) || "?").slice(-6)}) : ${n} paquet(s)`);
+    }
+    libs = parts.length ? parts.join(" ; ") : "aucun dossier de bibliothèque dans Imago-Vignettes";
+  }catch(e){ libs = "liste des bibliothèques illisible (" + String((e && e.message) || e).slice(0, 60) + ")"; }
+  const mine = `${localStorage.getItem("imago_drive_media_folder_name") || "?"} (…${String(driveMediaFolderId()).slice(-6)})`;
+  let why;
+  if(st.refused) why = "Vous avez refusé le téléchargement des paquets.";
+  else if(!st.listed) why = "Aucun paquet « vignettes-… » dans le dossier de CETTE bibliothèque : le PC a probablement envoyé les vignettes vers une autre bibliothèque (autre dossier de photos / autre catalogue) ou n'a rien envoyé.";
+  else if(st.already === st.listed) why = "Les paquets ont tous déjà été reçus sur cet appareil.";
+  else if(st.items && st.noMatch === st.items) why = "Les paquets concernent d'autres fichiers que ceux de ce catalogue (autre dossier de photos).";
+  else if(st.items && st.hadThumb + st.noMatch === st.items) why = "Les vignettes reçues sont déjà conservées sur cet appareil.";
+  else if(st.stale) why = "Les fichiers ont été modifiés sur Drive depuis la fabrication des vignettes.";
+  else why = "Rien à appliquer.";
+  const detail = `${why} Bibliothèque ouverte : ${mine} ; recherché : ${st.folders.join(" ; ")} ; ${st.listed} paquet(s) vus dont ${st.already} déjà reçus ; contenu : ${st.items} vignette(s), ${st.noMatch} d'une autre bibliothèque, ${st.hadThumb} déjà conservées, ${st.stale} périmées ; sur Drive : ${libs}`;
+  logSlow("Vignettes partagées : 0 reçue — diagnostic", 0, detail);
+  return why;
 }
 async function thumbsPushNew(r){ // envoie les vignettes fabriquées ici et pas encore partagées
   if(localStorage.getItem("imago_thumbs_push") === "0") return {tiles: 0, packs: 0};
@@ -7037,10 +7075,19 @@ async function thumbsSyncNow(){ // bouton manuel : reçoit puis envoie (sans fab
   if(!State.drive.token) throw new Error("Connectez-vous d'abord à Drive (menu ☰ → Connexion).");
   if(!driveMediaFolderId()) throw new Error("Chargez d'abord votre catalogue depuis Drive.");
   const r = {idx: await getDriveMediaIndex()};
-  const got = await thumbsPullPacks(r);
+  let got = await thumbsPullPacks(r);
+  const lack = ()=> thumbPhotos().filter(p=> !p.isVideo && !(p.driveThumbDataUrl || p.thumbDataUrl || p.posterDataUrl || p.hasFullImage)).length;
+  // Paquets déjà marqués « reçus » (essai antérieur : vignettes alors ignorées) alors qu'il manque encore des vignettes : on propose de les relire.
+  if(!got && r.pullStats && r.pullStats.already > 0 && !r.pullStats.refused && lack() > 0){
+    if(confirm(`${r.pullStats.already} paquet(s) de vignettes ont déjà été reçus sur cet appareil, mais ${lack().toLocaleString("fr-FR")} photo(s) n'ont toujours pas de vignette conservée (elles ont pu être ignorées lors d'un essai précédent).\n\nRelire ces paquets maintenant ?`)){
+      got = await thumbsPullPacks(r, {force: true});
+    }
+  }
   const sent = await thumbsPushNew(r);
   driveThumbPill("");
-  return {got, sent};
+  let explain = "";
+  if(!got && r.pullStats) explain = await thumbsExplainNoResult(r.pullStats);
+  return {got, sent, explain};
 }
 /* ---- Partage avec les partenaires de confiance ---- */
 async function drivePermList(fileId){
@@ -7162,8 +7209,8 @@ async function shareLibrariesWithPartners(){
   };
   bSync.addEventListener("click", ()=> run(bSync, async ()=>{
     const r = await thumbsSyncNow();
-    say(`Dernière synchronisation : ${new Date().toLocaleString("fr-FR")} — ${r.got} vignette(s) reçue(s), ${r.sent.tiles} envoyée(s).`);
-    toast(`☁️ Vignettes : ${r.got} reçue(s), ${r.sent.tiles} envoyée(s).`, 5000);
+    say(`Dernière synchronisation : ${new Date().toLocaleString("fr-FR")} — ${r.got} vignette(s) reçue(s), ${r.sent.tiles} envoyée(s).` + (r.explain ? " " + r.explain + " Détail : journal des lenteurs." : ""));
+    toast(`☁️ Vignettes : ${r.got} reçue(s), ${r.sent.tiles} envoyée(s).` + (r.explain ? " " + r.explain : ""), r.explain ? 14000 : 5000);
     driveThumbKick();
   }));
   const bBuild = document.getElementById("btnThumbsBuild");
