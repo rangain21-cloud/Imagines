@@ -6266,6 +6266,7 @@ let driveThumbObserver = null, driveThumbPumping = false, driveThumbWarned = fal
 const DRIVE_THUMB_WORKERS = (window.matchMedia && matchMedia("(pointer: coarse)").matches) ? 3 : 6; // smartphone : moins de tâches en parallèle
 const driveThumbDirty = [];   // photos à enregistrer dans IndexedDB (par lots)
 function driveThumbFlush(){ const l = driveThumbDirty.splice(0); if(l.length) (async()=>{ for(const p of l){ try{ await idbPut("photos", p); }catch(e){} } })(); }
+document.addEventListener("visibilitychange", ()=>{ if(document.hidden) driveThumbFlush(); });
 const DRIVE_THUMB_BACKOFF_MS = window.__thumbBackoff || 8000;
 const THUMB_DONE_QUIPS = ["🖼️ Toutes les vignettes sont là !", "🎉 Galerie complète !", "✨ Les miniatures sont arrivées !", "🥳 Vignettes chargées, bon tri !", "📸 Planche-contact prête !"];
 function driveThumbHas(p){ return !!(p.thumbDataUrl || p.dataUrl || p.posterDataUrl || p.driveThumbDataUrl || p.hasFullImage || driveThumbLinks.has(p.id)); }
@@ -6302,6 +6303,31 @@ async function fetchDriveThumbDataUrl(link){
   const blob = await r.blob();
   if(!/^image\//.test(blob.type)) throw new Error("réponse non image");
   return new Promise((res, rej)=>{ const fr = new FileReader(); fr.onload = ()=> res(fr.result); fr.onerror = ()=> rej(fr.error); fr.readAsDataURL(blob); });
+}
+/* Vignette Google lue par <img crossOrigin="anonymous"> puis dessinée dans un canvas : si les serveurs d'images de Google l'autorisent, l'image peut être
+   CONVERTIE en data-URL et donc CONSERVÉE (visible hors connexion). Sinon (erreur de chargement ou canvas « teinté »), on retombe sur l'affichage direct.
+   Après 3 refus de suite, on n'essaie plus pendant la session. */
+let driveThumbCorsBad = false, driveThumbCorsFails = 0;
+function thumbViaCanvas(link){
+  const url = String(link).replace(/=s\d+(-c)?$/, "=s256");
+  return new Promise((res, rej)=>{
+    const im = new Image();
+    im.crossOrigin = "anonymous"; im.referrerPolicy = "no-referrer";
+    const t = setTimeout(()=>{ im.onload = im.onerror = null; im.src = ""; rej(new Error("délai dépassé")); }, 20000);
+    im.onload = ()=>{
+      clearTimeout(t);
+      try{
+        const w = im.naturalWidth, h = im.naturalHeight;
+        if(!w || !h) throw new Error("image vide");
+        const sc = Math.min(1, 256 / Math.max(w, h)), cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
+        cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
+        res(cv.toDataURL("image/jpeg", 0.82)); // SecurityError si le canvas est teinté
+      }catch(e){ rej(e); }
+    };
+    im.onerror = ()=>{ clearTimeout(t); rej(new Error("lecture CORS refusée")); };
+    im.src = url;
+  });
 }
 function preloadThumb(link){ // mode « direct » : le navigateur télécharge et met l'image en cache ; la case l'affichera aussitôt
   const url = String(link).replace(/=s\d+(-c)?$/, "=s256");
@@ -6464,7 +6490,9 @@ async function driveThumbPump(){
         driveExifNone.add(p.id); // pas d'aperçu dans ce fichier : on passe à la vignette Google
       }catch(e){
         if(navigator.onLine === false){ requeue(p, tile, false); return; }
-        if(/Impossible de joindre/.test(String((e && e.message) || e))){ driveExifDisabled = true; logSlow("Aperçus EXIF : téléchargement partiel refusé", 0, String((e && e.message) || e)); }
+        if(/Impossible de joindre/.test(String((e && e.message) || e))){
+          if(!driveExifDisabled){ driveExifDisabled = true; logSlow("Aperçus EXIF : téléchargement refusé", 0, String((e && e.message) || e)); driveExifDiagnose(hit).catch(()=>{}); }
+        }
         else driveExifNone.add(p.id);
       }
     }
@@ -6473,8 +6501,18 @@ async function driveThumbPump(){
     try{
       let shown;
       if(driveThumbDirect){
-        shown = await preloadThumb(hit.thumbnailLink);
-        driveThumbLinks.set(p.id, shown);
+        let du = null;
+        if(!driveThumbCorsBad){
+          try{ du = await thumbViaCanvas(hit.thumbnailLink); driveThumbCorsFails = 0; }
+          catch(e){ if(++driveThumbCorsFails >= 3) driveThumbCorsBad = true; }
+        }
+        if(du){ // conservable : enregistrée comme les autres (non partagée : c'est une vignette Google)
+          p.driveThumbDataUrl = shown = du; p.driveThumbFrom = "google"; p.driveThumbShared = true;
+          driveThumbDirty.push(p); if(driveThumbDirty.length >= 25) driveThumbFlush();
+        } else {
+          shown = await preloadThumb(hit.thumbnailLink);
+          driveThumbLinks.set(p.id, shown);
+        }
       } else {
         p.driveThumbDataUrl = shown = await fetchDriveThumbDataUrl(hit.thumbnailLink);
         p.driveThumbFrom = "google"; p.driveThumbShared = true; // pas partagée (vignette Google) : jamais envoyée
@@ -6713,12 +6751,37 @@ async function thumbToDataUrl(bytes, orientation){ // aperçu EXIF → JPEG ≤ 
    affichage direct Google : jamais enregistrées → cases NOIRES en mode avion (et rien à partager aux autres appareils). Désormais : deux essais avec
    Range ; s'ils échouent en ligne, essai SANS Range (le début du fichier est lu puis la lecture est interrompue : readFirstBytes le gère déjà). Si cela
    réussit, Range est considéré comme refusé pour la session et les suivants se font directement sans lui. Si cela échoue aussi : comportement d'avant. */
-let driveRangeRefused = false;
+/* Diagnostic (une fois par session, quand les aperçus EXIF sont abandonnés) : quelles variantes de requête Drive passent depuis CE navigateur ? */
+let driveExifDiagDone = false;
+async function driveExifDiagnose(hit){
+  if(driveExifDiagDone) return;
+  driveExifDiagDone = true;
+  const out = [], tok = State.drive.token || "", base = `https://www.googleapis.com/drive/v3/files/${hit.id}`;
+  const probe = async (label, url, headers)=>{
+    const ctl = new AbortController();
+    try{
+      const r = await fetch(url, {headers: headers || {}, signal: ctl.signal});
+      let ex = ""; try{ ex = " type=" + (r.headers.get("content-type") || "?") + " longueur=" + (r.headers.get("content-length") || "?") + " plage=" + (r.headers.get("content-range") || "-"); }catch(e){}
+      out.push(`${label} : HTTP ${r.status}${ex}`);
+    }catch(e){ out.push(`${label} : ${(e && e.name) || "erreur"} « ${String((e && e.message) || e).slice(0, 50)} »`); }
+    finally{ try{ ctl.abort(); }catch(e){} }
+  };
+  const auth = {Authorization: "Bearer " + tok};
+  await probe("métadonnées", base + "?fields=id,size,mimeType", auth);
+  await probe("contenu", base + "?alt=media", auth);
+  await probe("contenu+Range", base + "?alt=media", Object.assign({Range: "bytes=0-81919"}, auth));
+  await probe("contenu+jeton URL", base + "?alt=media&access_token=" + encodeURIComponent(tok));
+  try{ if(hit.thumbnailLink){ await thumbViaCanvas(hit.thumbnailLink); out.push("vignette Google en CORS : OK"); } else out.push("vignette Google : aucun lien"); }
+  catch(e){ out.push("vignette Google en CORS : " + String((e && e.message) || e).slice(0, 40)); }
+  let net = ""; try{ const c = navigator.connection; if(c) net = ` ; réseau ${c.effectiveType || "?"}${c.saveData ? " (économie de données)" : ""}`; }catch(e){}
+  logSlow("Diagnostic Drive (aperçus)", 0, `fichier « ${hit.name || "?"} » (${hit.mimeType || "?"}, ${hit.size || "?"} o) ; origine ${location.origin}${net} ; ` + out.join(" ; "));
+}
+let driveRangeRefused = false, driveTokenInUrl = false;
 async function buildThumbFromExif(hit){
   const url = `https://www.googleapis.com/drive/v3/files/${hit.id}?alt=media`;
   const rangeOpts = ()=> ({headers: {Range: "bytes=0-" + (THUMB_RANGE_BYTES - 1)}});
   const netFail = e => /Impossible de joindre/.test(String((e && e.message) || e)) && navigator.onLine !== false;
-  let r = null, ctl = null;
+  let r = null, ctl = null, firstErr = null;
   if(!driveRangeRefused){
     try{ r = await driveApiFetch(url, rangeOpts()); }
     catch(e){
@@ -6730,8 +6793,19 @@ async function buildThumbFromExif(hit){
   }
   if(!r){
     ctl = new AbortController();
-    r = await driveApiFetch(url, {signal: ctl.signal}); // échec ici aussi : l'erreur remonte (aperçus EXIF désactivés pour la session, comme avant)
-    driveRangeRefused = true;
+    if(!driveTokenInUrl){
+      try{ r = await driveApiFetch(url, {signal: ctl.signal}); driveRangeRefused = true; }
+      catch(e){ if(!netFail(e)) throw e; r = null; firstErr = e; }
+    }
+    if(!r){
+      // Dernier recours : le jeton passe dans l'URL (« access_token »). Sans en-tête Authorization, la requête est « simple » : le navigateur n'envoie
+      // pas de pré-vérification CORS (OPTIONS), qui est ce que certains réseaux / navigateurs mobiles bloquent. Si cela échoue aussi : comportement d'avant.
+      try{
+        const rr = await fetch(url + "&access_token=" + encodeURIComponent(State.drive.token), {signal: ctl.signal});
+        if(!rr.ok) throw new Error("HTTP " + rr.status);
+        r = rr; driveRangeRefused = true; driveTokenInUrl = true;
+      }catch(e2){ throw firstErr || new Error("Impossible de joindre l'API Google Drive (réseau/CORS) : jeton dans l'URL également refusé."); }
+    }
   }
   try{
     const ex = extractExifThumb(await readFirstBytes(r, THUMB_RANGE_BYTES));
