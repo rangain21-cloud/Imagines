@@ -6565,6 +6565,18 @@ async function driveThumbPump(){
   // 4) Ce que cet appareil vient de fabriquer est envoyé : les autres appareils / partenaires n'auront plus à le refaire
   try{ await thumbsPushNew(r); }catch(e){ console.warn("[Imago] Vignettes : envoi impossible :", e); }
   r.finished = true;
+  // Bilan « mode avion » : une vignette affichée en direct depuis Google n'est PAS conservée sur l'appareil → case noire hors connexion.
+  try{
+    let fragile = 0;
+    for(const p of State.photos){
+      if(!p.corbeille && !p.driveThumbDataUrl && !p.thumbDataUrl && !p.posterDataUrl && !p.hasFullImage && driveThumbLinks.has(p.id)) fragile++;
+    }
+    if(fragile){
+      const msg = `${fragile.toLocaleString("fr-FR")} vignette(s) affichées en direct depuis Google ne sont pas conservées : elles seront noires hors connexion`;
+      logSlow("Vignettes non conservées hors connexion", 0, `${msg} ; aperçus EXIF ${driveExifDisabled ? "désactivés (téléchargement partiel refusé)" : "indisponibles pour ces fichiers"} ; mode direct ${driveThumbDirect ? "actif" : "inactif"} ; Range ${driveRangeRefused ? "refusé (repli sans Range)" : "accepté"}`);
+      toast("⚠️ " + msg + ".", 14000);
+    }
+  }catch(e){}
   const {n, total} = driveThumbCounts(), fmt = v=> v.toLocaleString("fr-FR");
   const missing = total - n;
   if((r.done + r.packed) >= 10 || ((r.done + r.packed) > 0 && !missing)){
@@ -6697,10 +6709,34 @@ async function thumbToDataUrl(bytes, orientation){ // aperçu EXIF → JPEG ≤ 
   close();
   return cv.toDataURL("image/jpeg", 0.82);
 }
+/* Quand le navigateur refuse l'en-tête « Range » (CORS), TOUS les aperçus EXIF étaient abandonnés pour la session et les vignettes passaient en
+   affichage direct Google : jamais enregistrées → cases NOIRES en mode avion (et rien à partager aux autres appareils). Désormais : deux essais avec
+   Range ; s'ils échouent en ligne, essai SANS Range (le début du fichier est lu puis la lecture est interrompue : readFirstBytes le gère déjà). Si cela
+   réussit, Range est considéré comme refusé pour la session et les suivants se font directement sans lui. Si cela échoue aussi : comportement d'avant. */
+let driveRangeRefused = false;
 async function buildThumbFromExif(hit){
-  const r = await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${hit.id}?alt=media`, {headers: {Range: "bytes=0-" + (THUMB_RANGE_BYTES - 1)}});
-  const ex = extractExifThumb(await readFirstBytes(r, THUMB_RANGE_BYTES));
-  return ex ? thumbToDataUrl(ex.jpeg, ex.orientation) : null;
+  const url = `https://www.googleapis.com/drive/v3/files/${hit.id}?alt=media`;
+  const rangeOpts = ()=> ({headers: {Range: "bytes=0-" + (THUMB_RANGE_BYTES - 1)}});
+  const netFail = e => /Impossible de joindre/.test(String((e && e.message) || e)) && navigator.onLine !== false;
+  let r = null, ctl = null;
+  if(!driveRangeRefused){
+    try{ r = await driveApiFetch(url, rangeOpts()); }
+    catch(e){
+      if(!netFail(e)) throw e;
+      await new Promise(res=> setTimeout(res, 300));
+      try{ r = await driveApiFetch(url, rangeOpts()); }
+      catch(e2){ if(!netFail(e2)) throw e2; r = null; }
+    }
+  }
+  if(!r){
+    ctl = new AbortController();
+    r = await driveApiFetch(url, {signal: ctl.signal}); // échec ici aussi : l'erreur remonte (aperçus EXIF désactivés pour la session, comme avant)
+    driveRangeRefused = true;
+  }
+  try{
+    const ex = extractExifThumb(await readFirstBytes(r, THUMB_RANGE_BYTES));
+    return ex ? await thumbToDataUrl(ex.jpeg, ex.orientation) : null;
+  }finally{ if(ctl){ try{ ctl.abort(); }catch(e){} } }
 }
 function blobToDataUrl(blob){ return new Promise((res, rej)=>{ const fr = new FileReader(); fr.onload = ()=> res(fr.result); fr.onerror = ()=> rej(fr.error); fr.readAsDataURL(blob); }); }
 /* ---- Paquets de vignettes : « IMGTHB1\n », longueur d'en-tête (uint32), en-tête JSON {v, items:[{k,t,mt,n}]}, puis les JPEG bout à bout ---- */
