@@ -5896,12 +5896,14 @@ async function loadAll(){
   let resumed = false;
   if(leftoverCount > 0){
     const lastFolder = await idbGetMeta("lastFolderName", "un dossier");
-    const choice = await confirmChoice(
+    // Hors connexion : impossible de recharger le catalogue depuis Drive → on reprend sans poser de question (et sans risque d'effacer quoi que ce soit).
+    // En ligne : fermer la boîte (croix, clic à côté, retour) = REPRENDRE ; « Repartir de zéro » (qui efface catalogue et vignettes) n'a lieu que sur ce bouton.
+    const choice = navigator.onLine === false ? "resume" : await confirmChoice(
       "Session précédente interrompue",
       `${leftoverCount} photo(s) de l'import de "${lastFolder}" sont encore présentes : la session précédente ne s'est probablement pas terminée normalement (plantage, fermeture accidentelle…).\n\nReprendre pour les retrouver telles quelles, puis relancer l'import du même dossier pour continuer là où ça s'est arrêté (les fichiers déjà présents seront automatiquement ignorés) — ou repartir de zéro pour tout effacer et recommencer.`,
       [
-        {label:`↩ Reprendre (${leftoverCount} photo(s))`, value:"resume", className:"copper"},
-        {label:"🗑 Repartir de zéro", value:"fresh", className:"reset", isCancel:true}
+        {label:`↩ Reprendre (${leftoverCount} photo(s))`, value:"resume", className:"copper", isCancel:true},
+        {label:"🗑 Repartir de zéro", value:"fresh", className:"reset"}
       ]
     );
     if(choice === "resume"){
@@ -11613,8 +11615,20 @@ window.__mark = "démarrage";
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
 /* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
-const IMAGO_BUILD = "r12 · 20/12/2026 · relecture des paquets de vignettes";
+const IMAGO_BUILD = "r13 · 20/12/2026 · mode avion : reprise automatique + page hors ligne";
 try{ const _b = document.getElementById("imagoBuild"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
+/* Page ouvrable SANS réseau (redémarrage du téléphone en mode avion) : un petit « service worker » (fichier sw.js, à placer À CÔTÉ de cette page, en https)
+   garde une copie de la page ; il n'intercepte jamais Google/Drive. Sans sw.js ou hors https : rien ne se passe. Témoin affiché en bas du menu ☰. */
+try{
+  if("serviceWorker" in navigator && location.protocol === "https:"){
+    navigator.serviceWorker.register("sw.js").then(()=> navigator.serviceWorker.ready).then(()=> new Promise(res=> setTimeout(res, 1500)))
+      .then(async ()=>{
+        const n = (await (await caches.open("imago-page-v1")).keys()).length;
+        const b = document.getElementById("imagoBuild");
+        if(b) b.textContent = "Version : " + IMAGO_BUILD + (n ? " · page hors ligne : prête" : " · page hors ligne : en préparation (rouvrez la page une fois en ligne)");
+      }).catch(()=>{ const b = document.getElementById("imagoBuild"); if(b) b.textContent = "Version : " + IMAGO_BUILD + " · page hors ligne : non disponible (sw.js introuvable ?)"; });
+  }
+}catch(e){}
 const BLACKBOX_KEY = "imago_blackbox";
 let blackboxSid = "";
 try{ blackboxSid = sessionStorage.getItem("imago_sid") || ""; if(!blackboxSid){ blackboxSid = Math.random().toString(36).slice(2, 10); sessionStorage.setItem("imago_sid", blackboxSid); } }catch(e){}
