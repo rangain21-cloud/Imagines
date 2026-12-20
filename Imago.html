@@ -2064,6 +2064,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <button class="btn" id="layoutRescueBtn" type="button" style="width:100%;" title="Remet l'affichage à 100 % avec la barre du haut en icônes seules">↺ Retrouver IMAGO en entier</button>
     <button class="btn" id="btnSlowLog" type="button" style="width:100%; margin-top:6px;" title="Liste ce qui a été anormalement long (import, Drive, lecture du catalogue, interface figée…), avec la date et la durée">⏱️ Journal des lenteurs (0)</button>
   </details>
+  <div id="imagoBuild" style="font-size:11px; color:var(--ink-dim); text-align:center; padding:10px 6px 4px; user-select:all;"></div>
 </nav>
 
 <!-- ============== APP BODY ============== -->
@@ -7210,7 +7211,7 @@ async function shareLibrariesWithPartners(){
   bSync.addEventListener("click", ()=> run(bSync, async ()=>{
     const r = await thumbsSyncNow();
     say(`Dernière synchronisation : ${new Date().toLocaleString("fr-FR")} — ${r.got} vignette(s) reçue(s), ${r.sent.tiles} envoyée(s).` + (r.explain ? " " + r.explain + " Détail : journal des lenteurs." : ""));
-    toast(`☁️ Vignettes : ${r.got} reçue(s), ${r.sent.tiles} envoyée(s).` + (r.explain ? " " + r.explain : ""), r.explain ? 14000 : 5000);
+    toast(`☁️ Vignettes : ${r.got} reçue(s), ${r.sent.tiles} envoyée(s).` + (r.explain ? " " + r.explain : "") + ` [version ${IMAGO_BUILD.split(" ")[0]}]`, r.explain ? 14000 : 5000);
     driveThumbKick();
   }));
   const bBuild = document.getElementById("btnThumbsBuild");
@@ -11611,6 +11612,9 @@ window.__mark = "démarrage";
    vignettes), la page ne peut plus rien écrire → « rien dans le journal ». Ici, l'état est donc noté toutes les 2 s (localStorage, quelques
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
+/* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
+const IMAGO_BUILD = "r12 · 20/12/2026 · relecture des paquets de vignettes";
+try{ const _b = document.getElementById("imagoBuild"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
 const BLACKBOX_KEY = "imago_blackbox";
 let blackboxSid = "";
 try{ blackboxSid = sessionStorage.getItem("imago_sid") || ""; if(!blackboxSid){ blackboxSid = Math.random().toString(36).slice(2, 10); sessionStorage.setItem("imago_sid", blackboxSid); } }catch(e){}
@@ -11646,6 +11650,7 @@ function slowMemLabel(){
     }catch(e){}
   };
   beat(true);
+  try{ logSlow("Démarrage d'Imago", 0, "version " + IMAGO_BUILD); }catch(e){}
   setInterval(()=>{ if(!document.hidden) beat(true); }, 2000);
   window.addEventListener("pagehide", ()=> beat(false));
   document.addEventListener("visibilitychange", ()=> beat(!document.hidden));
