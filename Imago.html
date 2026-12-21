@@ -6607,6 +6607,7 @@ async function driveThumbPump(){
   // 4) Ce que cet appareil vient de fabriquer est envoyé : les autres appareils / partenaires n'auront plus à le refaire
   try{ await thumbsPushNew(r); }catch(e){ console.warn("[Imago] Vignettes : envoi impossible :", e); }
   r.finished = true;
+  window.__mark = "chargement des vignettes terminé";
   // Bilan « mode avion » : une vignette affichée en direct depuis Google n'est PAS conservée sur l'appareil → case noire hors connexion.
   try{
     let fragile = 0, kept = 0, none = 0, all = 0;
@@ -11573,11 +11574,20 @@ function slowFileLabel(f){ return f ? (f.webkitRelativePath || f.name || "") + (
 // Un onglet passé en arrière-plan / fermé par Android ne doit pas perdre les dernières lignes
 window.addEventListener("pagehide", saveSlowLogNow);
 document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "hidden") saveSlowLogNow(); });
+/* Faux positifs du journal : une page masquée (téléphone verrouillé, onglet en arrière-plan) voit ses minuteries ralenties, et une boîte confirm()/alert()/prompt()
+   BLOQUE la page tant qu'on n'a pas répondu. Ce n'est pas une lenteur de l'appli : ces attentes ne sont plus consignées. */
+let slowDialogEnd = 0, slowVisChange = 0;
+for(const k of ["alert", "confirm", "prompt"]){
+  const orig = window[k];
+  if(typeof orig === "function") window[k] = function(){ try{ return orig.apply(this, arguments); } finally{ slowDialogEnd = performance.now(); } };
+}
+document.addEventListener("visibilitychange", ()=>{ slowVisChange = performance.now(); });
+const slowIsFalseAlarm = startPerf => document.hidden || slowVisChange > startPerf || slowDialogEnd > startPerf;
 try{ // interface figée (Chrome/Edge/Android ; sans objet sur Firefox/Safari)
   let lastUiLog = 0;
   new PerformanceObserver(list=>{
     for(const en of list.getEntries()){
-      if(en.duration >= SLOW_UI_LOG_MS && Date.now() - lastUiLog > 10000){
+      if(en.duration >= SLOW_UI_LOG_MS && Date.now() - lastUiLog > 10000 && !slowIsFalseAlarm(en.startTime)){
         lastUiLog = Date.now();
         logSlow("Interface figée", en.duration, "le navigateur n'a pas répondu pendant ce délai (traitement lourd : décodage HEIC, écriture EXIF, tri…)");
       }
@@ -11590,7 +11600,7 @@ try{
   let lastLoaf = 0;
   new PerformanceObserver(list=>{
     for(const en of list.getEntries()){
-      if(en.duration < SLOW_UI_LOG_MS || Date.now() - lastLoaf < 8000) continue;
+      if(en.duration < SLOW_UI_LOG_MS || Date.now() - lastLoaf < 8000 || slowIsFalseAlarm(en.startTime)) continue;
       lastLoaf = Date.now();
       const sc = (en.scripts || []).slice().sort((a,b)=> b.duration - a.duration).slice(0, 3)
         .map(x=> `${Math.round(x.duration)} ms ${x.invokerType || ""} ${x.invoker || ""}${x.sourceFunctionName ? " → " + x.sourceFunctionName + "()" : ""}`).join(" | ");
@@ -11601,12 +11611,22 @@ try{
 }catch(e){}
 /* Chronomètre des fonctions du chargement des vignettes / de la galerie : une exécution synchrone > 400 ms est consignée avec son nom. */
 /* Veilleur : si la page ne répond plus pendant > 3 s (mesuré au réveil d'une minuterie de 500 ms), la dernière étape connue est consignée. */
-window.__mark = "démarrage";
+/* « dernière étape » : le repère est daté. Il n'est modifié que par le chargement des vignettes : sans datation, une pause bien plus tardive était consignée
+   avec une vignette traitée des heures plus tôt, d'où des lignes identiques répétées et trompeuses. */
 (function(){
-  let last = performance.now();
+  let m = "démarrage", at = Date.now();
+  Object.defineProperty(window, "__mark", {get(){ return m; }, set(v){ m = v; at = Date.now(); }, configurable: true});
+  Object.defineProperty(window, "__markAt", {get(){ return at; }, configurable: true});
+})();
+(function(){
+  let last = performance.now(), lastLog = -1e9;
   setInterval(()=>{
-    const now = performance.now(), gap = now - last; last = now;
-    if(gap > 3500) logSlow("Page gelée (veilleur)", gap - 500, "dernière étape : " + window.__mark + (document.body.classList.contains("burger-open") ? " ; menu ouvert" : "") + (document.hidden ? " ; page masquée" : "") + slowMemLabel());
+    const now = performance.now(), start = last, gap = now - last; last = now;
+    if(gap <= 3500 || slowIsFalseAlarm(start) || now - lastLog < 30000) return; // une seule ligne par 30 s au plus
+    lastLog = now;
+    const age = Math.round((Date.now() - window.__markAt) / 1000);
+    const ageTxt = age > 60 ? ` (il y a ${age >= 3600 ? Math.round(age / 3600) + " h" : Math.round(age / 60) + " min"} : probablement étrangère à ce gel)` : "";
+    logSlow("Page gelée (veilleur)", gap - 500, "dernière étape : " + window.__mark + ageTxt + (document.body.classList.contains("burger-open") ? " ; menu ouvert" : "") + slowMemLabel());
   }, 500);
 })();
 /* ---- Boîte noire ---------------------------------------------------------------------------------------------------------------------
@@ -11615,7 +11635,7 @@ window.__mark = "démarrage";
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
 /* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
-const IMAGO_BUILD = "r15 · 20/12/2026 · connexion : nom du compte Drive";
+const IMAGO_BUILD = "r16 · 20/12/2026 · journal : moins de fausses alertes";
 try{ const _b = document.getElementById("imagoBuildVer"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
 /* État de la connexion, entre << >>, juste après la version dans le menu ☰ : « En ligne · Wi-Fi · Drive connecté » / « Hors connexion ».
    Mis à jour à chaque changement du réseau et toutes les 2 s (connexion Drive) ; le type de réseau n'est connu que de certains navigateurs (Chrome Android). */
