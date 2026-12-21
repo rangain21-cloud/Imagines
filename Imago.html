@@ -2064,7 +2064,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <button class="btn" id="layoutRescueBtn" type="button" style="width:100%;" title="Remet l'affichage à 100 % avec la barre du haut en icônes seules">↺ Retrouver IMAGO en entier</button>
     <button class="btn" id="btnSlowLog" type="button" style="width:100%; margin-top:6px;" title="Liste ce qui a été anormalement long (import, Drive, lecture du catalogue, interface figée…), avec la date et la durée">⏱️ Journal des lenteurs (0)</button>
   </details>
-  <div id="imagoBuild" style="font-size:11px; color:var(--ink-dim); text-align:center; padding:10px 6px 4px; user-select:all;"></div>
+  <div id="imagoBuild" style="font-size:11px; color:var(--ink-dim); text-align:center; padding:10px 6px 4px; line-height:1.5;"><span id="imagoBuildVer"></span> <span id="imagoNet" style="font-weight:600;"></span> <span id="imagoSwState"></span></div>
 </nav>
 
 <!-- ============== APP BODY ============== -->
@@ -11615,8 +11615,35 @@ window.__mark = "démarrage";
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
 /* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
-const IMAGO_BUILD = "r13 · 20/12/2026 · mode avion : reprise automatique + page hors ligne";
-try{ const _b = document.getElementById("imagoBuild"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
+const IMAGO_BUILD = "r15 · 20/12/2026 · connexion : nom du compte Drive";
+try{ const _b = document.getElementById("imagoBuildVer"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
+/* État de la connexion, entre << >>, juste après la version dans le menu ☰ : « En ligne · Wi-Fi · Drive connecté » / « Hors connexion ».
+   Mis à jour à chaque changement du réseau et toutes les 2 s (connexion Drive) ; le type de réseau n'est connu que de certains navigateurs (Chrome Android). */
+function imagoNetLabel(){
+  const on = navigator.onLine !== false;
+  let t = on ? "En ligne" : "Hors connexion";
+  try{
+    if(on){
+      const c = navigator.connection;
+      if(c && c.type && c.type !== "unknown" && c.type !== "none") t += " · " + ({wifi: "Wi-Fi", cellular: "données mobiles", ethernet: "Ethernet", bluetooth: "Bluetooth", wimax: "WiMAX", other: "autre réseau"}[c.type] || c.type);
+      const who = (State.drive && State.drive.token && State.drive.userName) ? String(State.drive.userName).trim() : ""; // nom du compte Google connecté (récupéré à chaque connexion)
+      t += " · Drive " + (State.drive && State.drive.token ? "connecté" + (who ? " avec " + who : "") : "non connecté");
+    }
+  }catch(e){}
+  return {text: "<<" + t + ">>", on};
+}
+function imagoRefreshNet(){
+  try{
+    const el = document.getElementById("imagoNet"); if(!el) return;
+    const {text, on} = imagoNetLabel();
+    if(el.textContent !== text){ el.textContent = text; el.style.color = on ? "#7ccf8a" : "#f0a54a"; }
+  }catch(e){}
+}
+window.addEventListener("online", imagoRefreshNet);
+window.addEventListener("offline", imagoRefreshNet);
+try{ if(navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", imagoRefreshNet); }catch(e){}
+setInterval(()=>{ if(!document.hidden) imagoRefreshNet(); }, 2000);
+imagoRefreshNet();
 /* Page ouvrable SANS réseau (redémarrage du téléphone en mode avion) : un petit « service worker » (fichier sw.js, à placer À CÔTÉ de cette page, en https)
    garde une copie de la page ; il n'intercepte jamais Google/Drive. Sans sw.js ou hors https : rien ne se passe. Témoin affiché en bas du menu ☰. */
 try{
@@ -11624,9 +11651,9 @@ try{
     navigator.serviceWorker.register("sw.js").then(()=> navigator.serviceWorker.ready).then(()=> new Promise(res=> setTimeout(res, 1500)))
       .then(async ()=>{
         const n = (await (await caches.open("imago-page-v1")).keys()).length;
-        const b = document.getElementById("imagoBuild");
-        if(b) b.textContent = "Version : " + IMAGO_BUILD + (n ? " · page hors ligne : prête" : " · page hors ligne : en préparation (rouvrez la page une fois en ligne)");
-      }).catch(()=>{ const b = document.getElementById("imagoBuild"); if(b) b.textContent = "Version : " + IMAGO_BUILD + " · page hors ligne : non disponible (sw.js introuvable ?)"; });
+        const b = document.getElementById("imagoSwState");
+        if(b) b.textContent = n ? "· page hors ligne : prête" : "· page hors ligne : en préparation (rouvrez la page une fois en ligne)";
+      }).catch(()=>{ const b = document.getElementById("imagoSwState"); if(b) b.textContent = "· page hors ligne : non disponible (sw.js introuvable ?)"; });
   }
 }catch(e){}
 const BLACKBOX_KEY = "imago_blackbox";
