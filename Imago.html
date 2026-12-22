@@ -6066,7 +6066,7 @@ function getDriveMediaIndex(folderIdOverride){
     const idx = new Map(); let tok = "";
     do{
       const q = encodeURIComponent(`'${fid}' in parents and trashed=false and (mimeType contains 'image/' or mimeType contains 'video/')`);
-      const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size,thumbnailLink)` + (tok ? "&pageToken=" + tok : ""))).json();
+      const j = await (await driveApiFetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size,thumbnailLink,imageMediaMetadata(time,cameraMake,cameraModel,location(latitude,longitude)))` + (tok ? "&pageToken=" + tok : ""))).json();
       (j.files||[]).forEach(x=> idx.set(catalogLooseKey(x.name), x));
       tok = j.nextPageToken || "";
     }while(tok);
@@ -11635,7 +11635,7 @@ try{
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
 /* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
-const IMAGO_BUILD = "r16 · 20/12/2026 · journal : moins de fausses alertes";
+const IMAGO_BUILD = "r17 · 21/12/2026 · ajout des fichiers Drive absents du CSV";
 try{ const _b = document.getElementById("imagoBuildVer"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
 /* État de la connexion, entre << >>, juste après la version dans le menu ☰ : « En ligne · Wi-Fi · Drive connecté » / « Hors connexion ».
    Mis à jour à chaque changement du réseau et toutes les 2 s (connexion Drive) ; le type de réseau n'est connu que de certains navigateurs (Chrome Android). */
@@ -22567,6 +22567,46 @@ document.getElementById("btnExportRecent").addEventListener("click", async ()=>{
   if(totalMs > 60000) logSlow("Sauver les MàJ récentes", totalMs, `${targets.length} photo(s)`);
 });
 
+/* « Charger depuis Drive » : après lecture du CSV, repère les images/vidéos PRÉSENTES dans le dossier Drive du catalogue mais SANS ligne dans le CSV
+   (nouveautés) et propose de les ajouter au catalogue — comme l'import d'un dossier local le fait déjà. Rien n'est téléchargé : date, appareil et GPS viennent de
+   Drive (données EXIF qu'il a lui-même lues), date et étiquette du nom de fichier en repli ; la vignette et l'image suivent comme pour les autres photos.
+   L'ajout est à inscrire ensuite dans le CSV par « Sauver sur Drive » (le catalogue est alors marqué comme modifié). */
+async function addUncatalogedDriveFiles(){
+  const idx = await getDriveMediaIndex();
+  const have = new Set(State.photos.map(p=> catalogLooseKey(p.fileName)));
+  const fresh = [];
+  for(const [key, hit] of idx) if(!have.has(key)) fresh.push(hit);
+  if(!fresh.length) return {added: 0, found: 0};
+  const nVid = fresh.filter(h=> /^video\//i.test(h.mimeType || "") || VIDEO_NAME_RE.test(h.name || "")).length;
+  if(!confirm(`${fresh.length.toLocaleString("fr-FR")} fichier(s) du dossier Drive « ${driveMediaFolderLabel()} » ne figurent pas dans ce catalogue (${(fresh.length - nVid).toLocaleString("fr-FR")} image(s), ${nVid.toLocaleString("fr-FR")} vidéo(s)).\n\nLes ajouter au catalogue ?\nRien n'est téléchargé : date, appareil et GPS viennent de Drive, sinon du nom du fichier. Pensez ensuite à « Sauver sur Drive » pour les inscrire dans le CSV.`)){
+    return {added: 0, found: fresh.length, declined: true};
+  }
+  let added = 0;
+  for(const hit of fresh){
+    const meta = parseFileNameMeta(hit.name) || {};
+    const md = hit.imageMediaMetadata || {}, loc = md.location || {};
+    const gpsLat = typeof loc.latitude === "number" ? loc.latitude : null, gpsLon = typeof loc.longitude === "number" ? loc.longitude : null;
+    let dateAchat = exifDateTimeToDateAchat(md.time) || meta.dateAchat || "";
+    if(!dateAchat && hit.modifiedTime){ const t = Date.parse(hit.modifiedTime); if(!isNaN(t)) dateAchat = localDateTimeFromTimestamp(t); }
+    const rec = {
+      id: uid("ph"), fileName: hit.name, sousDossier: "", dataUrl: "", titre: meta.etiquette || "", dateAchat,
+      personnage: "", fromCatalog: true, lieu: "", lieuCandidate: meta.lieuCandidate || "", support: supportFromFileName(hit.name), etiquette: "", auteur: defaultAuteur(),
+      favori: false, art: false, corbeille: false, rotation: 0, albums: [], sharedWith: [],
+      optique: exifCameraName({make: md.cameraMake, model: md.cameraModel}),
+      poids: hit.size ? Math.round(Number(hit.size) / 1024) : 0,
+      gpsLat, gpsLon, map: (gpsLat != null && gpsLon != null) ? mapUrlFromCoords(gpsLat, gpsLon) : ""
+    };
+    if(!rec.titre) rec.titre = buildTitre(rec.lieu, rec.personnage);
+    repairVideoFlags(rec, false); // .mp4/.mov… : vidéo différée (téléchargée à la demande)
+    State.photos.push(rec);
+    try{ await idbPut("photos", rec); }catch(e){ console.warn("[Imago] Fichier Drive hors catalogue non enregistré :", hit.name, e); }
+    if(++added % 25 === 0) await yieldToMain();
+  }
+  populateFilterOptions();
+  renderGrid();
+  autoBuildCsv(); // catalogue désormais différent du CSV sur Drive : marqué « à sauver »
+  return {added, found: fresh.length};
+}
 async function mergeCsvIntoCatalog(text){
   const lines = text.split(/\r?\n/).filter(l=>l.trim().length);
   if(lines.length<2) return toast("Fichier CSV vide.");
@@ -23093,7 +23133,10 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
           // Les images référencées sont cherchées dans le dossier de ce CSV : récupérées à la demande, et les
           // GALLERY_INITIAL_BATCH premières présentes sur Drive sont téléchargées en arrière-plan.
           setDriveMediaFolder(x.parentId, x.path);
-          toast("« " + x.name + " » (" + x.path + ") chargé depuis Drive. Le fichier sur Drive n'a pas été modifié. Les images se téléchargent à la demande.");
+          let extra = null;
+          try{ extra = await addUncatalogedDriveFiles(); }catch(e){ console.warn("[Imago] Fichiers Drive absents du catalogue :", e); }
+          toast("« " + x.name + " » (" + x.path + ") chargé depuis Drive. Le fichier sur Drive n'a pas été modifié. Les images se téléchargent à la demande."
+            + (extra && extra.added ? ` ${extra.added.toLocaleString("fr-FR")} fichier(s) absent(s) du CSV ajouté(s) : « Sauver sur Drive » pour les inscrire.` : ""), extra && extra.added ? 9000 : undefined);
           driveThumbKick(); // vignettes Drive des cases visibles (légères)
           setTimeout(()=> prefetchDriveImages(12), 8000); // quelques originaux ensuite, sans gêner l'affichage
         }catch(err){ close(); toast(err.message); }
