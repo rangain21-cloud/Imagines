@@ -2070,7 +2070,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <button class="btn" id="layoutRescueBtn" type="button" style="width:100%;" title="Remet l'affichage à 100 % avec la barre du haut en icônes seules">↺ Retrouver IMAGO en entier</button>
     <button class="btn" id="btnSlowLog" type="button" style="width:100%; margin-top:6px;" title="Liste ce qui a été anormalement long (import, Drive, lecture du catalogue, interface figée…), avec la date et la durée">⏱️ Journal des lenteurs (0)</button>
   </details>
-  <div id="imagoBuild" style="font-size:11px; color:var(--ink-dim); text-align:center; padding:10px 6px 4px; line-height:1.5;"><span id="imagoBuildVer"></span> <span id="imagoNet" style="font-weight:600;"></span> <span id="imagoSwState"></span></div>
+  <div id="imagoBuild" style="font-size:11px; color:var(--ink-dim); text-align:center; padding:10px 6px 4px; line-height:1.5;"><span id="imagoBuildVer"></span> <span id="imagoNet" style="font-weight:600;"></span> <span id="imagoSwState"></span><div id="imagoWorkDir" style="margin-top:3px; font-weight:600; word-break:break-word;"></div></div>
 </nav>
 
 <!-- ============== APP BODY ============== -->
@@ -11641,7 +11641,7 @@ try{
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
 /* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
-const IMAGO_BUILD = "r18 · 21/12/2026 · menu : sous-pavé Outils dans Connexion";
+const IMAGO_BUILD = "r19 · 21/12/2026 · répertoire de travail dans le menu";
 try{ const _b = document.getElementById("imagoBuildVer"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
 /* État de la connexion, entre << >>, juste après la version dans le menu ☰ : « En ligne · Wi-Fi · Drive connecté » / « Hors connexion ».
    Mis à jour à chaque changement du réseau et toutes les 2 s (connexion Drive) ; le type de réseau n'est connu que de certains navigateurs (Chrome Android). */
@@ -11668,8 +11668,37 @@ function imagoRefreshNet(){
 window.addEventListener("online", imagoRefreshNet);
 window.addEventListener("offline", imagoRefreshNet);
 try{ if(navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener("change", imagoRefreshNet); }catch(e){}
-setInterval(()=>{ if(!document.hidden) imagoRefreshNet(); }, 2000);
+/* Répertoire de travail, affiché en vert sous la version : le dossier du catalogue chargé depuis Drive (chemin sous IMAGINES) ou le dossier importé de
+   l'appareil. Mémorisé à chaque chargement (il survit donc au redémarrage et reste lisible hors connexion) ; à défaut de mémorisation (sessions antérieures),
+   déduit du dossier Drive des images ou du dossier importé de la session. Le nom du fichier catalogue (CSV) est ajouté s'il est connu. */
+const WORKDIR_KEY = "imago_workdir";
+function imagoSetWorkDir(kind, label){
+  try{ localStorage.setItem(WORKDIR_KEY, JSON.stringify({kind, label: String(label || ""), at: Date.now()})); }catch(e){}
+  imagoRefreshWorkDir();
+}
+function imagoRefreshWorkDir(){
+  try{
+    const el = document.getElementById("imagoWorkDir"); if(!el) return;
+    let wd = null; try{ wd = JSON.parse(localStorage.getItem(WORKDIR_KEY) || "null"); }catch(e){}
+    if(!(wd && wd.label)){
+      const dl = localStorage.getItem("imago_drive_media_folder_name");
+      if(dl && localStorage.getItem("imago_drive_media_folder")) wd = {kind: "drive", label: dl};
+      else if(State && State.folderName && State.photos && State.photos.length) wd = {kind: "local", label: State.folderName};
+    }
+    let t, color;
+    if(wd && wd.label){
+      t = "📁 Répertoire : " + wd.label + (wd.kind === "drive" ? " (Drive)" : " (dossier importé)");
+      if(State && State.catalogFileName) t += " · catalogue « " + State.catalogFileName + " »";
+      color = "#7ccf8a";
+    }else{
+      t = "📁 Répertoire : aucun (chargez un catalogue)"; color = "var(--ink-dim)";
+    }
+    if(el.textContent !== t){ el.textContent = t; el.style.color = color; }
+  }catch(e){}
+}
+setInterval(()=>{ if(!document.hidden){ imagoRefreshNet(); imagoRefreshWorkDir(); } }, 2000);
 imagoRefreshNet();
+imagoRefreshWorkDir();
 /* Page ouvrable SANS réseau (redémarrage du téléphone en mode avion) : un petit « service worker » (fichier sw.js, à placer À CÔTÉ de cette page, en https)
    garde une copie de la page ; il n'intercepte jamais Google/Drive. Sans sw.js ou hors https : rien ne se passe. Témoin affiché en bas du menu ☰. */
 try{
@@ -12651,6 +12680,7 @@ async function handleFilesSelected(fileList, folderNameOverride, skipCatalogProm
   if(!addingToExisting){
   State.folderName = folderName;
   await idbSetMeta("lastFolderName", folderName);
+  if(sourceButtonId === "btnPickFolder" || sourceButtonId === "btnImpDrive" || (sourceButtonId === "btnPickFiles" && folderName !== "Sélection manuelle")) imagoSetWorkDir(sourceButtonId === "btnImpDrive" ? "drive" : "local", folderName);
   } // mémorisé pour le message de reprise après plantage (voir loadAll)
   document.getElementById("folderStatus").textContent = `Import en cours : "${folderName}" (${files.length} fichier(s))…`;
   importTotalCount = files.length;
@@ -23139,6 +23169,7 @@ document.getElementById("btnDriveLoad").addEventListener("click", async ()=>{
           // Les images référencées sont cherchées dans le dossier de ce CSV : récupérées à la demande, et les
           // GALLERY_INITIAL_BATCH premières présentes sur Drive sont téléchargées en arrière-plan.
           setDriveMediaFolder(x.parentId, x.path);
+          imagoSetWorkDir("drive", x.path);
           let extra = null;
           try{ extra = await addUncatalogedDriveFiles(); }catch(e){ console.warn("[Imago] Fichiers Drive absents du catalogue :", e); }
           toast("« " + x.name + " » (" + x.path + ") chargé depuis Drive. Le fichier sur Drive n'a pas été modifié. Les images se téléchargent à la demande."
