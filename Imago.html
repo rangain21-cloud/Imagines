@@ -482,6 +482,9 @@ details.pave>summary::before{content:"▸"; font-size:12px; transition:transform
 details.pave[open]>summary::before{transform:rotate(90deg);}
 details.pave[open]>summary{margin-bottom:12px;}
 details.pave .btn{width:100%; margin-bottom:8px;}
+/* Sous-pavé (ex. « Outils » dans « Connexion ») : plus discret que les pavés de premier niveau */
+details.pave.sub{margin:12px 0 0; padding:10px; background:var(--bg-panel);}
+details.pave.sub>summary{font-size:14px;}
 .ib{cursor:help; font-size:12px; color:var(--ink-dim); margin-left:auto;}
 .btn.copper.done,.btn.copper.done:hover{background:var(--ok); border-color:var(--ok); color:#0c1f14;}
 .hof-chips{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;}
@@ -1978,9 +1981,21 @@ svg.leaflet-image-layer.leaflet-interactive path {
     <button class="drive-btn" id="btnDriveConnect"><span id="lblDriveConnect">Connecter à Drive</span><span class="status">●</span></button>
     <button class="drive-btn" id="btnDriveLoad"><span id="lblDriveLoad">Charger depuis Drive</span><span class="status">●</span></button>
     <button class="drive-btn" id="btnDriveSave"><span id="lblDriveSave">Sauver sur Drive</span><span class="status">●</span></button>
-    <button class="btn" id="btnPartnerAccess" style="margin-top:8px;">🤝 Donner accès à un partenaire de confiance…</button>
+    <details class="pave sub" id="pvOutils"><summary>Outils</summary>
+    <button class="btn" id="btnPartnerAccess">🤝 Donner accès à un partenaire de confiance…</button>
     <p class="drive-note"><button class="small-link" id="btnDriveConfig">Configurer l'identifiant client…</button>
       <span class="ib" title="La connexion Google Drive nécessite un identifiant client OAuth (Google Cloud Console, API Drive activée). Le dossier Drive IMAGINES héberge vos partages.">ⓘ</span></p>
+      <button class="btn" id="btnMapsDriveSync" type="button" style="width:100%; margin-top:6px;" title="Partage le cache des cartes (fonds de carte consultés + lieux localisés) entre vos appareils via Drive › Imago-Prive › Imago-Cartes (= G:\Mon Drive\Imago-Prive\Imago-Cartes avec Drive pour ordinateur). Chaque appareil envoie ses nouvelles tuiles et récupère celles des autres ; rien n'est jamais supprimé.">☁️ Synchroniser les cartes avec Drive</button>
+      <div id="mapSyncHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div>
+    <div class="search-field"><label>Vignettes durables et partage</label>
+      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="thumbsPushChk" style="margin-top:2px;"> <span>Envoyer sur Drive les vignettes que je fabrique (partage avec mes partenaires de confiance)</span></label>
+      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink); margin-top:6px;"><input type="checkbox" id="thumbsWakeChk" style="margin-top:2px;"> <span>Garder l'écran allumé pendant le chargement des vignettes (sinon le téléphone se met en veille et le chargement s'arrête)</span></label>
+      <button class="btn" id="btnThumbsSync" type="button" style="width:100%; margin-top:6px;" title="Reçoit les vignettes déjà fabriquées par vous ou par vos partenaires de confiance (Drive › Imago-Prive › Imago-Vignettes) et envoie les vôtres. Une vignette est fabriquée UNE seule fois pour tous les appareils.">☁️ Synchroniser les vignettes avec Drive</button>
+      <button class="btn" id="btnThumbsBuild" type="button" style="width:100%; margin-top:6px;" title="Pour les photos qui n'ont pas d'aperçu intégré (EXIF) : télécharge chaque photo depuis Drive, la réduit à ~256 px et ne conserve QUE la vignette (~10 Ko) sur cet appareil, afin qu'elle reste visible en mode avion. Le volume à télécharger est annoncé avant de commencer ; vous pouvez arrêter à tout moment.">📴 Fabriquer les vignettes pour le mode avion</button>
+      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink); margin-top:6px;"><input type="checkbox" id="shareFacesChk" style="margin-top:2px;"> <span>Inclure la reconnaissance de visages (prénoms + empreintes faciales : données sensibles) dans ce partage</span></label>
+      <button class="btn" id="btnShareWithPartners" type="button" style="width:100%; margin-top:6px;" title="Partage Imago-Vignettes et Imago-Cartes (et rien d'autre d'Imago-Prive : pas les données de visages) UNIQUEMENT avec vos partenaires de confiance, c'est-à-dire les personnes qui ont déjà accès à votre dossier de photos, avec le même rôle. Retire tout autre accès.">🤝 Partager vignettes et cartes avec mes partenaires de confiance</button>
+      <div id="thumbsShareHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div></div>
+    </details>
   </details>
 
   <details class="pave" id="pvPhototheque" open><summary>Photothèque locale</summary>
@@ -2050,16 +2065,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
       <div id="mapProviderHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div>
       <div id="mapCacheHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div>
       <button class="btn" id="btnClearMapCache" type="button" style="width:100%; margin-top:6px;" title="Efface les fonds de carte mémorisés sur cet appareil (les lieux déjà localisés sont conservés). Ils se rechargeront au fil des consultations, en ligne.">🗑️ Vider le cache des cartes</button>
-      <button class="btn" id="btnMapsDriveSync" type="button" style="width:100%; margin-top:6px;" title="Partage le cache des cartes (fonds de carte consultés + lieux localisés) entre vos appareils via Drive › Imago-Prive › Imago-Cartes (= G:\Mon Drive\Imago-Prive\Imago-Cartes avec Drive pour ordinateur). Chaque appareil envoie ses nouvelles tuiles et récupère celles des autres ; rien n'est jamais supprimé.">☁️ Synchroniser les cartes avec Drive</button>
-      <div id="mapSyncHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div></div>
-    <div class="search-field"><label>Vignettes durables et partage</label>
-      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="thumbsPushChk" style="margin-top:2px;"> <span>Envoyer sur Drive les vignettes que je fabrique (partage avec mes partenaires de confiance)</span></label>
-      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink); margin-top:6px;"><input type="checkbox" id="thumbsWakeChk" style="margin-top:2px;"> <span>Garder l'écran allumé pendant le chargement des vignettes (sinon le téléphone se met en veille et le chargement s'arrête)</span></label>
-      <button class="btn" id="btnThumbsSync" type="button" style="width:100%; margin-top:6px;" title="Reçoit les vignettes déjà fabriquées par vous ou par vos partenaires de confiance (Drive › Imago-Prive › Imago-Vignettes) et envoie les vôtres. Une vignette est fabriquée UNE seule fois pour tous les appareils.">☁️ Synchroniser les vignettes avec Drive</button>
-      <button class="btn" id="btnThumbsBuild" type="button" style="width:100%; margin-top:6px;" title="Pour les photos qui n'ont pas d'aperçu intégré (EXIF) : télécharge chaque photo depuis Drive, la réduit à ~256 px et ne conserve QUE la vignette (~10 Ko) sur cet appareil, afin qu'elle reste visible en mode avion. Le volume à télécharger est annoncé avant de commencer ; vous pouvez arrêter à tout moment.">📴 Fabriquer les vignettes pour le mode avion</button>
-      <label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink); margin-top:6px;"><input type="checkbox" id="shareFacesChk" style="margin-top:2px;"> <span>Inclure la reconnaissance de visages (prénoms + empreintes faciales : données sensibles) dans ce partage</span></label>
-      <button class="btn" id="btnShareWithPartners" type="button" style="width:100%; margin-top:6px;" title="Partage Imago-Vignettes et Imago-Cartes (et rien d'autre d'Imago-Prive : pas les données de visages) UNIQUEMENT avec vos partenaires de confiance, c'est-à-dire les personnes qui ont déjà accès à votre dossier de photos, avec le même rôle. Retire tout autre accès.">🤝 Partager vignettes et cartes avec mes partenaires de confiance</button>
-      <div id="thumbsShareHint" style="font-size:11.5px; color:var(--ink-dim); margin-top:4px;"></div></div>
+    </div>
     <div class="search-field"><label style="text-transform:none; letter-spacing:0; font-size:12px; cursor:pointer; display:flex; gap:7px; align-items:flex-start; color:var(--ink);"><input type="checkbox" id="noZoomChk" style="width:auto; margin-top:2px;"> Ne pas zoomer l'affichage (ignore l'échelle des préréglages)</label></div>
     <button class="btn" id="layoutRescueBtn" type="button" style="width:100%;" title="Remet l'affichage à 100 % avec la barre du haut en icônes seules">↺ Retrouver IMAGO en entier</button>
     <button class="btn" id="btnSlowLog" type="button" style="width:100%; margin-top:6px;" title="Liste ce qui a été anormalement long (import, Drive, lecture du catalogue, interface figée…), avec la date et la durée">⏱️ Journal des lenteurs (0)</button>
@@ -11635,7 +11641,7 @@ try{
    octets) avec un drapeau « session vivante », retiré à la fermeture normale / mise en arrière-plan. Au démarrage suivant, si le drapeau est
    encore là, la session précédente a été interrompue brutalement : une ligne est ajoutée au journal avec sa dernière étape et sa mémoire. */
 /* Numéro de la version : affiché en bas du menu ☰, inscrit au démarrage dans le journal des lenteurs et rappelé dans le message de « Synchroniser les vignettes ». */
-const IMAGO_BUILD = "r17 · 21/12/2026 · ajout des fichiers Drive absents du CSV";
+const IMAGO_BUILD = "r18 · 21/12/2026 · menu : sous-pavé Outils dans Connexion";
 try{ const _b = document.getElementById("imagoBuildVer"); if(_b) _b.textContent = "Version : " + IMAGO_BUILD; }catch(e){}
 /* État de la connexion, entre << >>, juste après la version dans le menu ☰ : « En ligne · Wi-Fi · Drive connecté » / « Hors connexion ».
    Mis à jour à chaque changement du réseau et toutes les 2 s (connexion Drive) ; le type de réseau n'est connu que de certains navigateurs (Chrome Android). */
