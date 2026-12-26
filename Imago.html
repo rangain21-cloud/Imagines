@@ -22123,7 +22123,13 @@ function ensureMetaBaselines(){
 }
 ["pointerdown", "keydown", "touchstart"].forEach(ev=> document.addEventListener(ev, ensureMetaBaselines, true));
 function buildCsv(){
+  // map : un « query » automatique est remplacé par le même lien précis que dans la modale Infos (avant la datation majLe)
+  _bestMapIdx = null;
+  const mapFixes = State.photos.map(p=> [p, effectiveMapFor(p)]).filter(x=> x[1].from === "lieu");
+  ensureMetaBaselines();
+  const fixed = mapFixes.map(([p, em])=>{ p.map = em.url; return p; });
   stampMetaUpdates();
+  if(fixed.length) (async ()=>{ for(const p of fixed){ try{ await idbPut("photos", p); }catch(e){} } })();
   const rows = [CSV_COLUMNS.join(";")];
   State.photos.forEach(p=>{
     rows.push(CSV_COLUMNS.map(c=>{
