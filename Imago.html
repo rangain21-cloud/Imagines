@@ -12070,7 +12070,8 @@ function applyWindowsProps(rec, exif, row){
   const lieuSignificatif = !!(row && winClean(row.lieu));
   if(exif.winTitre && !has("personnage") && !lieuSignificatif) rec.personnage = exif.winTitre;
   if(exif.winObjet && !has("lieu")){ rec.lieu = exif.winObjet; rec.lieuCandidate = ""; }
-  if(exif.copyright && !has("auteur")) rec.auteur = exif.copyright;
+  const winAuteur = exif.copyright || exif.winAuteurs || exif.winArtist; // Copyright d'abord, sinon « Auteurs »
+  if(winAuteur && !has("auteur")) rec.auteur = winAuteur;
   const winModel = winClean(exif.model);
   if(winModel && !has("optique")) rec.optique = winModel;
   if(winRatingStars(exif) >= WIN_FAVORI_MIN_STARS) rec.favori = true;
@@ -16506,6 +16507,11 @@ function readExifFromTiffStart(view, tiffStart){
         }
         if(tag===0x010E && type===2){ const s = winClean(readTextTag(view, dataAt, count)); if(s) exif.winDescription=s; }
         if(tag===0x8298 && type===2 && count>1){ const s = winClean(readTextTag(view, dataAt, count)); if(s) exif.copyright=s; }
+      }
+      // « Auteurs » : XPAuthor (0x9C9D, UTF-16LE), sinon Artist (0x013B)
+      if(dataAt>=0 && dataAt+count <= view.byteLength){
+        if(tag===0x9C9D && type===1){ const s = winClean(readUtf16Bytes(view, dataAt, count)); if(s) exif.winAuteurs=s; }
+        if(tag===0x013B && type===2){ const s = winClean(readTextTag(view, dataAt, count)); if(s) exif.winArtist=s; }
       }
       if(tag===0x4746 && type===3) exif.winRating = get16(valOffset);
       if(tag===0x4749 && type===3) exif.winRatingPct = get16(valOffset);
@@ -22620,7 +22626,7 @@ async function addUncatalogedDriveFiles(){
   for(const [key, hit] of idx) if(!have.has(key)) fresh.push(hit);
   if(!fresh.length) return {added: 0, found: 0};
   const nVid = fresh.filter(h=> /^video\//i.test(h.mimeType || "") || VIDEO_NAME_RE.test(h.name || "")).length;
-  if(!confirm(`${fresh.length.toLocaleString("fr-FR")} fichier(s) du dossier Drive « ${driveMediaFolderLabel()} » ne figurent pas dans ce catalogue (${(fresh.length - nVid).toLocaleString("fr-FR")} image(s), ${nVid.toLocaleString("fr-FR")} vidéo(s)).\n\nLes ajouter au catalogue ?\nRien n'est téléchargé : date, appareil et GPS viennent de Drive, sinon du nom du fichier. Pensez ensuite à « Sauver sur Drive » pour les inscrire dans le CSV.`)){
+  if(!confirm(`${fresh.length.toLocaleString("fr-FR")} fichier(s) du dossier Drive « ${driveMediaFolderLabel()} » ne figurent pas dans ce catalogue (${(fresh.length - nVid).toLocaleString("fr-FR")} image(s), ${nVid.toLocaleString("fr-FR")} vidéo(s)).\n\nLes ajouter au catalogue ?\nSeul l'en-tête des images est lu (propriétés Windows) : date, appareil et GPS viennent de Drive, sinon du nom du fichier. Pensez ensuite à « Sauver sur Drive » pour les inscrire dans le CSV.`)){
     return {added: 0, found: fresh.length, declined: true};
   }
   let added = 0;
@@ -22638,6 +22644,18 @@ async function addUncatalogedDriveFiles(){
       poids: hit.size ? Math.round(Number(hit.size) / 1024) : 0,
       gpsLat, gpsLon, map: (gpsLat != null && gpsLon != null) ? mapUrlFromCoords(gpsLat, gpsLon) : ""
     };
+    // Propriétés Windows : on ne lit que le début de l'image (bloc EXIF), pas le fichier entier
+    if(/^image\//i.test(hit.mimeType || "")){
+      try{
+        const res = await driveApiFetch(`https://www.googleapis.com/drive/v3/files/${hit.id}?alt=media`, {headers: {Range: "bytes=0-262143"}});
+        const exif = await readBasicExif(new File([await res.blob()], hit.name, {type: hit.mimeType}));
+        if(exif){
+          if(exif.gpsLat == null && gpsLat != null){ exif.gpsLat = gpsLat; exif.gpsLon = gpsLon; }
+          rec.exif = exif;
+          applyWindowsProps(rec, exif, null);
+        }
+      }catch(e){ console.warn("[Imago] Propriétés Windows illisibles sur Drive :", hit.name, e); }
+    }
     if(!rec.titre) rec.titre = buildTitre(rec.lieu, rec.personnage);
     repairVideoFlags(rec, false); // .mp4/.mov… : vidéo différée (téléchargée à la demande)
     State.photos.push(rec);
