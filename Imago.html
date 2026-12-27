@@ -11662,7 +11662,21 @@ function imagoRefreshNet(){
   try{
     const el = document.getElementById("imagoNet"); if(!el) return;
     const {text, on} = imagoNetLabel();
-    if(el.textContent !== text){ el.textContent = text; el.style.color = on ? "#7ccf8a" : "#f0a54a"; }
+    // Répertoire sur Drive sans connexion à Drive : l'information de non-connexion passe en rouge
+    const wd = imagoCurrentWorkDir();
+    const alerte = !!(wd && wd.kind === "drive" && (!on || !(State.drive && State.drive.token)));
+    const key = text + "|" + alerte;
+    if(el.dataset.key === key) return;
+    el.dataset.key = key;
+    el.textContent = text;
+    el.style.color = on ? "#7ccf8a" : "#f0a54a";
+    const mot = on ? "Drive non connecté" : "Hors connexion", i = text.indexOf(mot);
+    if(alerte && i >= 0){
+      const rouge = document.createElement("span");
+      rouge.textContent = mot; rouge.style.color = "#ff5c5c"; rouge.style.fontWeight = "700";
+      el.textContent = "";
+      el.append(text.slice(0, i), rouge, text.slice(i + mot.length));
+    }
   }catch(e){}
 }
 window.addEventListener("online", imagoRefreshNet);
@@ -11676,15 +11690,19 @@ function imagoSetWorkDir(kind, label){
   try{ localStorage.setItem(WORKDIR_KEY, JSON.stringify({kind, label: String(label || ""), at: Date.now()})); }catch(e){}
   imagoRefreshWorkDir();
 }
-function imagoRefreshWorkDir(){
-  try{
-    const el = document.getElementById("imagoWorkDir"); if(!el) return;
+function imagoCurrentWorkDir(){
     let wd = null; try{ wd = JSON.parse(localStorage.getItem(WORKDIR_KEY) || "null"); }catch(e){}
     if(!(wd && wd.label)){
       const dl = localStorage.getItem("imago_drive_media_folder_name");
       if(dl && localStorage.getItem("imago_drive_media_folder")) wd = {kind: "drive", label: dl};
       else if(State && State.folderName && State.photos && State.photos.length) wd = {kind: "local", label: State.folderName};
     }
+    return wd;
+}
+function imagoRefreshWorkDir(){
+  try{
+    const el = document.getElementById("imagoWorkDir"); if(!el) return;
+    const wd = imagoCurrentWorkDir();
     let t, color;
     if(wd && wd.label){
       t = "📁 Répertoire : " + wd.label + (wd.kind === "drive" ? " (Drive)" : " (dossier importé)");
